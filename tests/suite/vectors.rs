@@ -372,6 +372,37 @@ macro_rules! verify_curve_vectors {
     }};
 }
 
+fn decode_hex_vec(s: &str) -> Vec<u8> {
+    assert_eq!(s.len() % 2, 0, "odd-length hex string");
+    let mut out = Vec::with_capacity(s.len() / 2);
+    for i in 0..(s.len() / 2) {
+        out.push(u8::from_str_radix(&s[i * 2..i * 2 + 2], 16).unwrap());
+    }
+    out
+}
+
+fn get_str_array<'a>(line: &'a str, key: &str) -> Vec<&'a str> {
+    let pat = format!("\"{key}\": [");
+    let idx = line
+        .find(&pat)
+        .unwrap_or_else(|| panic!("missing array key {key:?} in record: {line}"));
+    let after = &line[idx + pat.len()..];
+    let end = after.find(']').expect("unterminated JSON array");
+    let inner = after[..end].trim();
+    if inner.is_empty() {
+        return Vec::new();
+    }
+    inner
+        .split(',')
+        .map(|elem| {
+            elem.trim()
+                .strip_prefix('"')
+                .and_then(|s| s.strip_suffix('"'))
+                .expect("expected string element in JSON array")
+        })
+        .collect()
+}
+
 #[test]
 fn verify_committed_cross_impl_vectors_v1() {
     let json384 = include_str!("../../vectors/finney384_v1.json");
@@ -381,4 +412,224 @@ fn verify_committed_cross_impl_vectors_v1() {
     let n512 = verify_curve_vectors!(json512, finney512, 64, 65);
     assert_eq!(n384, 179);
     assert_eq!(n512, 161);
+}
+
+#[cfg(all(
+    feature = "schnorr",
+    feature = "ecdh",
+    feature = "ellswift",
+    feature = "musig2"
+))]
+macro_rules! verify_protocol_vectors {
+    ($json:expr, $m:ident, $len:expr, $comp_len:expr, $sig_len:expr, $ell_len:expr, $pn_len:expr) => {{
+        let json: &str = $json;
+        assert!(json.contains("\"schema\": \"finneycurves-protocols-v1\""));
+
+        let mut total = 0usize;
+
+        for rec in section_records(json, "schnorr_sign_verify") {
+            let lbl = get_str(rec, "label");
+            let sk_bytes = decode_hex_exact::<$len>(get_str(rec, "sk"));
+            let want_pk = decode_hex_exact::<$len>(get_str(rec, "xonly_pk"));
+            let msg = decode_hex_vec(get_str(rec, "msg"));
+            let want_sig = decode_hex_exact::<$sig_len>(get_str(rec, "sig"));
+
+            let sk = $m::schnorr::SigningKey::from_bytes(&sk_bytes).unwrap();
+            assert_eq!(sk.verifying_key().to_bytes(), want_pk, "schnorr_pk/{lbl}");
+
+            let sig = if let Some(aux_hex) = get_opt_str(rec, "aux") {
+                let aux = decode_hex_exact::<$len>(aux_hex);
+                sk.sign_with_aux(&msg, &aux).unwrap()
+            } else {
+                sk.sign_deterministic(&msg).unwrap()
+            };
+            assert_eq!(sig.to_bytes(), want_sig, "schnorr_sig/{lbl}");
+            sk.verifying_key().verify(&msg, &sig).unwrap();
+            total += 1;
+        }
+
+        for rec in section_records(json, "schnorr_verify_only") {
+            let lbl = get_str(rec, "label");
+            let pk_bytes = decode_hex_exact::<$len>(get_str(rec, "xonly_pk"));
+            let msg = decode_hex_vec(get_str(rec, "msg"));
+            let sig_bytes = decode_hex_exact::<$sig_len>(get_str(rec, "sig"));
+            let want_valid = get_bool(rec, "valid");
+
+            let got_valid = match (
+                $m::schnorr::VerifyingKey::from_bytes(&pk_bytes),
+                $m::schnorr::Signature::from_bytes(&sig_bytes),
+            ) {
+                (Ok(vk), Ok(sig)) => vk.verify(&msg, &sig).is_ok(),
+                _ => false,
+            };
+            assert_eq!(got_valid, want_valid, "schnorr_verify_only/{lbl}");
+            total += 1;
+        }
+
+        for rec in section_records(json, "xonly_tweak") {
+            let lbl = get_str(rec, "label");
+            let base_sk = $m::schnorr::SigningKey::from_bytes(&decode_hex_exact::<$len>(get_str(
+                rec, "base_sk",
+            )))
+            .unwrap();
+            let tweak =
+                $m::Scalar::from_repr(decode_hex_exact::<$len>(get_str(rec, "tweak")).into())
+                    .unwrap();
+            let want_tw_pk = decode_hex_exact::<$len>(get_str(rec, "tweaked_xonly_pk"));
+            let want_odd = get_bool(rec, "y_was_odd");
+            let msg = decode_hex_vec(get_str(rec, "msg"));
+            let want_sig = decode_hex_exact::<$sig_len>(get_str(rec, "tweaked_sig"));
+
+            let (tw_vk, got_odd) = base_sk.verifying_key().tweak_add(&tweak).unwrap();
+            assert_eq!(tw_vk.to_bytes(), want_tw_pk, "tweak_pk/{lbl}");
+            assert_eq!(bool::from(got_odd), want_odd, "tweak_odd/{lbl}");
+            let tw_sk = base_sk.tweak_add(&tweak).unwrap();
+            let sig = tw_sk.sign_deterministic(&msg).unwrap();
+            assert_eq!(sig.to_bytes(), want_sig, "tweak_sig/{lbl}");
+            tw_vk.verify(&msg, &sig).unwrap();
+            total += 1;
+        }
+
+        for rec in section_records(json, "ecdh") {
+            let lbl = get_str(rec, "label");
+            let a_sk = $m::NonZeroScalar::from_repr(
+                decode_hex_exact::<$len>(get_str(rec, "alice_sk")).into(),
+            )
+            .unwrap();
+            let b_pk = $m::decode_compressed(&decode_hex_exact::<$comp_len>(get_str(
+                rec,
+                "bob_pk_compressed",
+            )))
+            .unwrap();
+            let pt = $m::ecdh::diffie_hellman_point(&a_sk, &b_pk).unwrap();
+            assert_eq!(
+                encode_hex(pt.x().as_slice()),
+                get_str(rec, "shared_x"),
+                "ecdh_x/{lbl}"
+            );
+            assert_eq!(
+                encode_hex(pt.y().as_slice()),
+                get_str(rec, "shared_y"),
+                "ecdh_y/{lbl}"
+            );
+            let kdf = $m::ecdh::diffie_hellman(&a_sk, &b_pk).unwrap();
+            assert_eq!(
+                encode_hex(&kdf),
+                get_str(rec, "kdf_sha_compressed"),
+                "ecdh_kdf/{lbl}"
+            );
+            total += 1;
+        }
+
+        for rec in section_records(json, "ellswift_decode") {
+            let lbl = get_str(rec, "label");
+            let raw = decode_hex_exact::<$ell_len>(get_str(rec, "ellswift"));
+            let want_x = decode_hex_exact::<$len>(get_str(rec, "xonly_pk"));
+            let ell = $m::ellswift::EllSwiftPubKey::from_bytes(raw);
+            assert_eq!(ell.decode_xonly(), want_x, "ellswift_decode/{lbl}");
+            total += 1;
+        }
+
+        for rec in section_records(json, "ellswift_xdh") {
+            let lbl = get_str(rec, "label");
+            let a_sk = $m::NonZeroScalar::from_repr(
+                decode_hex_exact::<$len>(get_str(rec, "alice_sk")).into(),
+            )
+            .unwrap();
+            let a_aux = decode_hex_exact::<$len>(get_str(rec, "alice_aux"));
+            let b_sk = $m::NonZeroScalar::from_repr(
+                decode_hex_exact::<$len>(get_str(rec, "bob_sk")).into(),
+            )
+            .unwrap();
+            let b_aux = decode_hex_exact::<$len>(get_str(rec, "bob_aux"));
+
+            let a_ell = $m::ellswift::EllSwiftPubKey::create_from_secret_with_aux(&a_sk, &a_aux);
+            let b_ell = $m::ellswift::EllSwiftPubKey::create_from_secret_with_aux(&b_sk, &b_aux);
+            assert_eq!(
+                encode_hex(a_ell.as_bytes()),
+                get_str(rec, "alice_ellswift"),
+                "{lbl}"
+            );
+            assert_eq!(
+                encode_hex(b_ell.as_bytes()),
+                get_str(rec, "bob_ellswift"),
+                "{lbl}"
+            );
+
+            let raw_x = $m::ellswift::ecdh_xonly_raw(&b_ell, &a_sk);
+            assert_eq!(encode_hex(&raw_x), get_str(rec, "shared_x_raw"), "{lbl}");
+
+            let xdh_init = $m::ellswift::bip324_ecdh_xonly(&b_ell, &a_ell, &a_sk, true);
+            let xdh_resp = $m::ellswift::bip324_ecdh_xonly(&a_ell, &b_ell, &b_sk, false);
+            assert_eq!(xdh_init, xdh_resp);
+            assert_eq!(
+                encode_hex(&xdh_init),
+                get_str(rec, "bip324_xdh_shared_secret"),
+                "{lbl}"
+            );
+            total += 1;
+        }
+
+        for rec in section_records(json, "musig2") {
+            let lbl = get_str(rec, "label");
+            let pks: Vec<[u8; $comp_len]> = get_str_array(rec, "pubkeys_sorted")
+                .into_iter()
+                .map(decode_hex_exact::<$comp_len>)
+                .collect();
+            let mut keyagg = $m::musig2::KeyAggContext::new(&pks).unwrap();
+            if let Some(pt_hex) = get_opt_str(rec, "plain_tweak") {
+                keyagg = keyagg
+                    .apply_tweak(&decode_hex_exact::<$len>(pt_hex), false)
+                    .unwrap();
+            }
+            if let Some(xt_hex) = get_opt_str(rec, "xonly_tweak") {
+                keyagg = keyagg
+                    .apply_tweak(&decode_hex_exact::<$len>(xt_hex), true)
+                    .unwrap();
+            }
+            assert_eq!(
+                encode_hex(&keyagg.xonly_pubkey().to_bytes()),
+                get_str(rec, "agg_xonly_pk"),
+                "musig2_aggpk/{lbl}"
+            );
+
+            let aggnonce = $m::musig2::AggNonce::from_bytes(&decode_hex_exact::<$pn_len>(get_str(
+                rec, "aggnonce",
+            )))
+            .unwrap();
+            let msg = decode_hex_vec(get_str(rec, "msg"));
+            let psigs: Vec<[u8; $len]> = get_str_array(rec, "partial_sigs")
+                .into_iter()
+                .map(decode_hex_exact::<$len>)
+                .collect();
+            let sess = $m::musig2::Session::new(keyagg, &aggnonce, &msg);
+            let agg_sig = sess.partial_sig_agg(&psigs).unwrap();
+            assert_eq!(
+                encode_hex(&agg_sig.to_bytes()),
+                get_str(rec, "agg_sig"),
+                "musig2_aggsig/{lbl}"
+            );
+            keyagg.xonly_pubkey().verify(&msg, &agg_sig).unwrap();
+            total += 1;
+        }
+
+        total
+    }};
+}
+
+#[cfg(all(
+    feature = "schnorr",
+    feature = "ecdh",
+    feature = "ellswift",
+    feature = "musig2"
+))]
+#[test]
+fn verify_committed_protocol_vectors_v1() {
+    let p384 = include_str!("../../vectors/finney384_protocols_v1.json");
+    let p512 = include_str!("../../vectors/finney512_protocols_v1.json");
+
+    let n384 = verify_protocol_vectors!(p384, finney384, 48, 49, 96, 96, 98);
+    let n512 = verify_protocol_vectors!(p512, finney512, 64, 65, 128, 128, 130);
+    assert_eq!(n384, 44);
+    assert_eq!(n512, 44);
 }

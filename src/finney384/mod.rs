@@ -12,7 +12,7 @@ pub(crate) mod glv;
 pub(crate) mod scalar;
 
 pub use self::{
-    field::{BETA, EQUATION_B, FieldElement, MODULUS_HEX},
+    field::{BETA, EQUATION_B, FieldElement, MINUS_3_SQRT, MODULUS_HEX},
     glv::{GlvDecomposition, split_scalar_glv},
     scalar::{LAMBDA, Scalar},
 };
@@ -163,4 +163,78 @@ pub fn endomorphism_affine(pt: &AffinePoint) -> AffinePoint {
 #[must_use]
 pub fn endomorphism_projective(pt: &ProjectivePoint) -> ProjectivePoint {
     ProjectivePoint::from(endomorphism_affine(&pt.to_affine()))
+}
+
+/// Constant-time Elliptic Curve Diffie-Hellman (ECDH) over Finney-384 (`SHA-384`).
+#[cfg(feature = "ecdh")]
+pub mod ecdh {
+    crate::ecdh_ops::impl_ecdh!(
+        hasher: sha2::Sha384,
+        field_bytes_len: 48,
+        compressed_len: 49
+    );
+}
+
+/// BIP-340-style Schnorr signatures, Taproot x-only key tweaking, and zero-`alloc` batch
+/// verification over Finney-384 (`SHA-384`, 48B keys, 96B signatures).
+#[cfg(feature = "schnorr")]
+pub mod schnorr {
+    crate::schnorr_ops::impl_schnorr!(
+        hasher: sha2::Sha384,
+        field_bytes_len: 48,
+        sig_bytes_len: 96,
+        aux_tag: "secp384k1/aux",
+        nonce_tag: "secp384k1/nonce",
+        challenge_tag: "secp384k1/challenge",
+        batch_tag: "secp384k1/schnorr/batch",
+        aux_tag_digest: [
+            0xe3, 0x78, 0x05, 0x57, 0x12, 0x1e, 0x84, 0x1d, 0xc9, 0xa2, 0xa8, 0xdc,
+            0xf8, 0x83, 0x09, 0xff, 0xf2, 0xcb, 0xfa, 0xec, 0x06, 0xa0, 0x50, 0xa4,
+            0x1d, 0xee, 0xec, 0xd9, 0x7a, 0x8f, 0xd3, 0x77, 0xcc, 0x4a, 0xb5, 0x16,
+            0xe6, 0xdc, 0xaf, 0x53, 0x25, 0x13, 0xb8, 0x73, 0x76, 0x51, 0xc6, 0x1d
+        ],
+        nonce_tag_digest: [
+            0x85, 0xfc, 0x19, 0x9b, 0x32, 0xe4, 0xd3, 0xb2, 0x06, 0xff, 0xcd, 0x54,
+            0x2b, 0x9f, 0xc8, 0x7c, 0x87, 0xdf, 0x49, 0x26, 0x8f, 0x06, 0xef, 0x76,
+            0x70, 0x03, 0x94, 0x2c, 0x12, 0x91, 0x5b, 0xc5, 0x4b, 0x15, 0xed, 0x2a,
+            0x99, 0xfe, 0x81, 0x6c, 0x29, 0x49, 0xee, 0xf5, 0xcf, 0x75, 0xd1, 0xeb
+        ],
+        challenge_tag_digest: [
+            0x69, 0x18, 0x68, 0xa2, 0x24, 0xcd, 0x6e, 0xf6, 0x47, 0xd9, 0xc8, 0x2e,
+            0x81, 0xbd, 0x4e, 0xce, 0x34, 0xdb, 0x7b, 0x2d, 0xbd, 0xa9, 0x25, 0x13,
+            0xc6, 0x11, 0xc2, 0xc0, 0xa4, 0xe1, 0xaf, 0xe6, 0x8d, 0x69, 0xc1, 0x2d,
+            0xca, 0x51, 0x86, 0xee, 0xbb, 0x6f, 0x19, 0xdd, 0xe3, 0xfe, 0x07, 0x5c
+        ]
+    );
+}
+
+/// BIP-324 ElligatorSwift (`XSwiftEC` / `XSwiftECInv`) uniform 96-byte public-key encoding and
+/// directional x-only v2 ECDH over Finney-384 (`SHA-384`).
+#[cfg(feature = "ellswift")]
+pub mod ellswift {
+    crate::ellswift_ops::impl_ellswift!(
+        hasher: sha2::Sha384,
+        field_bytes_len: 48,
+        ellswift_bytes_len: 96,
+        create_tag: "secp384k1/ellswift/create",
+        xdh_tag: "secp384k1/ellswift/xdh"
+    );
+}
+
+/// BIP-327 MuSig2 two-nonce multi-signatures over Finney-384 (`SHA-384`, 49B compressed keys,
+/// 98B nonces, 96B standard Finney-384 Schnorr aggregate signatures).
+#[cfg(feature = "musig2")]
+pub mod musig2 {
+    crate::musig2_ops::impl_musig2!(
+        hasher: sha2::Sha384,
+        field_bytes_len: 48,
+        compressed_len: 49,
+        pubnonce_len: 98,
+        keyagg_list_tag: "secp384k1/MuSig2/KeyAgg list",
+        keyagg_coeff_tag: "secp384k1/MuSig2/KeyAgg coefficient",
+        aux_tag: "secp384k1/MuSig2/aux",
+        nonce_tag: "secp384k1/MuSig2/nonce",
+        det_nonce_tag: "secp384k1/MuSig2/deterministic/nonce",
+        noncecoef_tag: "secp384k1/MuSig2/noncecoef"
+    );
 }

@@ -4,8 +4,12 @@
 #![allow(deprecated)]
 
 use super::{Finney384, MODULUS};
-use elliptic_curve::{bigint::U384, ff::PrimeField as _, ops::BatchInvert};
-use subtle::{Choice, ConstantTimeEq, CtOption};
+use elliptic_curve::{
+    bigint::{Limb, U384},
+    ff::PrimeField as _,
+    ops::BatchInvert,
+};
+use subtle::{Choice, ConditionallySelectable, ConstantTimeEq, CtOption};
 
 #[cfg(all(finneycurves_backend = "fiat", target_pointer_width = "64"))]
 use crate::fiat::fp384_64::*;
@@ -67,7 +71,25 @@ pub const BETA: FieldElement = FieldElement::from_hex_vartime(
     "7096eccefa2057c85292100cf31e330d82ba2e5a7fa3ed0d44a178f27282f01b4b1ac1a17616e57647a1cf30efa78cfc",
 );
 
+/// Canonical principal square root of `-3` in `F_p`: `(-3)^((p + 1) / 4) mod p`,
+/// used by BIP-324 ElligatorSwift (`XSwiftEC` / `XSwiftECInv`).
+pub const MINUS_3_SQRT: FieldElement = FieldElement::from_hex_vartime(
+    "e12dd99df440af90a5242019e63c661b05745cb4ff47da1a8942f1e4e505e03696358342ec2dcaec8f439e61df4f19f9",
+);
+
 impl FieldElement {
+    /// Reduce any 48-byte big-endian unsigned integer modulo `p` in constant time
+    /// (`int_from_bytes(bytes) mod p`).
+    ///
+    /// Since `2^384 < 2 * p`, at most one subtraction of `p` is required.
+    #[inline]
+    #[must_use]
+    pub fn reduce_bytes(bytes: &[u8; 48]) -> Self {
+        let w = U384::from_be_slice(bytes);
+        let (r, underflow) = w.borrowing_sub(MODULUS.as_ref(), Limb::ZERO);
+        let underflow = Choice::from((underflow.0 >> (Limb::BITS - 1)) as u8);
+        Self::from_uint_unchecked(U384::conditional_select(&w, &r, !underflow))
+    }
     /// Exponent `(p + 1) / 4` used for constant-time square roots (`p == 3 mod 4`).
     const SQRT_EXP: U384 = MODULUS.as_ref().wrapping_add(&U384::ONE).shr_vartime(2);
 

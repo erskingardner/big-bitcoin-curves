@@ -84,4 +84,45 @@ fuzz_target!(|data: &[u8]| {
         let re = pt.to_sec1_point(sec1.is_compressed());
         assert_eq!(re, sec1);
     }
+
+    // Protocol decoders: Schnorr, ElligatorSwift, and MuSig2 nonces
+    if let Ok(sig384) = finney384::schnorr::Signature::from_slice(data) {
+        assert_eq!(sig384.to_bytes().as_slice(), data);
+    }
+    if let Ok(vk384) = finney384::schnorr::VerifyingKey::from_slice(data) {
+        assert_eq!(vk384.to_bytes().as_slice(), data);
+    }
+    if let Some(ell384) = finney384::ellswift::EllSwiftPubKey::from_slice(data) {
+        let pt = ell384.decode_point();
+        assert!(!bool::from(pt.is_identity()));
+        assert!(!bool::from(pt.y_is_odd()));
+    }
+    if let Ok(arr98) = <[u8; 98]>::try_from(data) {
+        if let Ok(pn) = finney384::musig2::PubNonce::from_bytes(&arr98) {
+            assert_eq!(pn.to_bytes(), arr98);
+        }
+        if let Ok(an) = finney384::musig2::AggNonce::from_bytes(&arr98) {
+            assert_eq!(an.to_bytes(), arr98);
+        }
+    }
+
+    if let Ok(sig512) = finney512::schnorr::Signature::from_slice(data) {
+        assert_eq!(sig512.to_bytes().as_slice(), data);
+    }
+    if let Ok(vk512) = finney512::schnorr::VerifyingKey::from_slice(data) {
+        assert_eq!(vk512.to_bytes().as_slice(), data);
+    }
+    if let Some(ell512) = finney512::ellswift::EllSwiftPubKey::from_slice(data) {
+        let pt = ell512.decode_point();
+        assert!(!bool::from(pt.is_identity()));
+        assert!(!bool::from(pt.y_is_odd()));
+    }
+    if let Ok(arr130) = <[u8; 130]>::try_from(data) {
+        if let Ok(pn) = finney512::musig2::PubNonce::from_bytes(&arr130) {
+            assert_eq!(pn.to_bytes(), arr130);
+        }
+        if let Ok(an) = finney512::musig2::AggNonce::from_bytes(&arr130) {
+            assert_eq!(an.to_bytes(), arr130);
+        }
+    }
 });

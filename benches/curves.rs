@@ -94,6 +94,32 @@ fn bench_finney384(c: &mut Criterion) {
         });
     });
 
+    let nz_a = finney384::NonZeroScalar::new(sc_a).unwrap();
+    let sk = finney384::schnorr::SigningKey::from(nz_a);
+    let vk = *sk.verifying_key();
+    let msg = b"Criterion benchmark payload for Finney-384 Schnorr & MuSig2";
+    let aux = [0x5au8; 48];
+    let sig = sk.sign_with_aux(msg, &aux).unwrap();
+    let ell = finney384::ellswift::EllSwiftPubKey::create_from_secret_with_aux(&nz_a, &aux);
+
+    group.bench_function("schnorr/sign", |b| {
+        b.iter(|| sk.sign_with_aux(black_box(msg), black_box(&aux)).unwrap());
+    });
+    group.bench_function("schnorr/verify", |b| {
+        b.iter(|| vk.verify(black_box(msg), black_box(&sig)).unwrap());
+    });
+    group.bench_function("ellswift/decode", |b| {
+        b.iter(|| black_box(ell).decode_xonly());
+    });
+    group.bench_function("ellswift/create", |b| {
+        b.iter(|| {
+            finney384::ellswift::EllSwiftPubKey::create_from_secret_with_aux(
+                black_box(&nz_a),
+                black_box(&aux),
+            )
+        });
+    });
+
     group.finish();
 }
 
@@ -168,6 +194,32 @@ fn bench_finney512(c: &mut Criterion) {
                 black_box(&sc_a),
                 black_box(&pt_p_aff),
                 black_box(&sc_b),
+            )
+        });
+    });
+
+    let nz_a = finney512::NonZeroScalar::new(sc_a).unwrap();
+    let sk = finney512::schnorr::SigningKey::from(nz_a);
+    let vk = *sk.verifying_key();
+    let msg = b"Criterion benchmark payload for Finney-512 Schnorr & MuSig2";
+    let aux = [0x5au8; 64];
+    let sig = sk.sign_with_aux(msg, &aux).unwrap();
+    let ell = finney512::ellswift::EllSwiftPubKey::create_from_secret_with_aux(&nz_a, &aux);
+
+    group.bench_function("schnorr/sign", |b| {
+        b.iter(|| sk.sign_with_aux(black_box(msg), black_box(&aux)).unwrap());
+    });
+    group.bench_function("schnorr/verify", |b| {
+        b.iter(|| vk.verify(black_box(msg), black_box(&sig)).unwrap());
+    });
+    group.bench_function("ellswift/decode", |b| {
+        b.iter(|| black_box(ell).decode_xonly());
+    });
+    group.bench_function("ellswift/create", |b| {
+        b.iter(|| {
+            finney512::ellswift::EllSwiftPubKey::create_from_secret_with_aux(
+                black_box(&nz_a),
+                black_box(&aux),
             )
         });
     });

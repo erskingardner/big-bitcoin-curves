@@ -25,6 +25,8 @@ All runtime dependencies use `default-features = false` (`no_std`) and belong st
 | `primefield` | `0.14.0` | *(none)* | `monty_field_params!`, `monty_field_element!`, `monty_field_arithmetic!` (default backend), and `fiat_monty_field_arithmetic!` (verified `fiat` backend). |
 | `primeorder` | `0.14.0` | *(none)* | Complete Renes-Costello-Batina (`EquationAIsZero`) projective/affine curve arithmetic, `LookupTable`, `Radix16Decomposition`, and re-exported `wnaf`. |
 | `elliptic-curve` | `0.14.3` | `arithmetic`, `sec1` | `Curve`, `PrimeCurve`, `CurveArithmetic`, `ScalarPrimitive`, `NonZeroScalar`, SEC1 `Sec1Point` / `FromEncodedPoint` / `ToEncodedPoint`. |
+| `sha2` *(optional)* | `0.11.3` | *(none)* | `#![no_std]` `Sha384` and `Sha512` implementations backing tagged hashes and KDFs in `schnorr`, `ecdh`, `ellswift`, and `musig2`. |
+| `signature` *(optional)* | `3.0.0` | `rand_core` | `#![no_std]` `Signer`, `RandomizedSigner`, `MultipartSigner`, `Verifier`, `MultipartVerifier`, and `KeypairRef` traits for `schnorr`. |
 
 ### Dev-Dependencies
 
@@ -80,3 +82,12 @@ In addition to running the integration differential suite under both `--cfg` fla
 ## 7. Single Integration Test Binary (`tests/suite/main.rs`)
 
 Integration tests are organized as submodules under `tests/suite/main.rs` rather than separate top-level `tests/*.rs` binaries, compiling and linking the dependency graph once and sharing `tests/suite/ref_math.rs`.
+
+## 8. Phase 2 Protocol Layer (`schnorr`, `ecdh`, `ellswift`, `musig2`)
+
+- **Feature Flags & `#![no_std]` Zero-`alloc` Invariant:** All four protocol modules (`schnorr`, `ecdh`, `ellswift`, `musig2`) are enabled by default and depend solely on `#![no_std]` `sha2 0.11.3` (`Sha384`, `Sha512`) and `signature 3.0.0`. None of the four modules requires `alloc` (even `schnorr::verify_batch` and `musig2::KeyAggContext` / `nonce_agg` / `partial_sig_agg` operate purely on caller slices in stack memory). Core-only builds remain available via `--no-default-features`.
+- **Direct Raw-Message Tagged Hashing (`schnorr`):** Unlike `k256::schnorr` (whose `Signer` trait pre-hashes messages with un-tagged `SHA-256` before calling BIP-340), `finney{384,512}::schnorr` streams raw arbitrary-length `&[u8]` (and `&[&[u8]]` via `MultipartSigner` / `MultipartVerifier`) directly into `"secp{384,512}k1/nonce"` and `"secp{384,512}k1/challenge"`, and permits `s == 0` in `Signature`, matching `roasbeef/finneycurves` bit-for-bit.
+- **Zero-Inversion Invalid-Signature Rejection:** `verify_schnorr_lincomb_vartime` evaluates `R = (−e) · P + s · G` in `VartimeJac` and checks `R.X == r · R.Z²` *before* inverting `R.Z`, rejecting invalid signatures with zero final field inversions.
+- **Explicit `FieldElement::reduce_bytes` for ElligatorSwift:** Under `primefield 0.14.0`, `from_uint_unchecked` reduces `w >= p` on `bigint` (`from_uint_reduced`) whereas on `fiat` (`fiat_*_to_montgomery`) its precondition requires `w < p`. We added explicit constant-time single-subtraction `FieldElement::reduce_bytes` (`2^k < 2p`) so `ellswift` decodes non-canonical `u, t ∈ [p, 2^k)` identically on both backends.
+- **Compile-Time Nonce-Reuse Prevention (`musig2::SecNonce`):** `SecNonce` omits `Copy` and `Clone`, implements `ZeroizeOnDrop`, binds the signer's compressed public key, and is consumed **by value** in `Session::sign` (which also self-verifies the partial signature before returning).
+- **Upstream vs Draft Tag Separation:** Every protocol module and JSON vector explicitly labels upstream-verified rules (`"secp{384,512}k1/{aux,nonce,challenge}"`, zero-aux masking, MuSig2 final `Signature`) vs `draft-finneycurves-rs` domain tags chosen for `ecdh`, `ellswift`, and `musig2` internals (see [`docs/PROTOCOL_SPECS.md`](PROTOCOL_SPECS.md)). Silent Payments (BIP-352) was explicitly deferred because its input-hash step depends on transaction outpoint widths (`36 B` vs `52 B`).

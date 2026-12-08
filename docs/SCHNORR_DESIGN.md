@@ -1,6 +1,6 @@
 # Phase 2 Research & Design Recommendation: Schnorr Signatures on Finney-384 & Finney-512
 
-> **Status:** Phase 2 design & ecosystem survey (`finneycurves-rs` `v0.1.0` currently implements the core field, scalar, GLV, group, and point-encoding layers only; no Schnorr signing/verification code is shipped yet).
+> **Status:** **Implemented in Phase 2 (Milestones A, B & C)!** See [`docs/PROTOCOL_SPECS.md`](PROTOCOL_SPECS.md) for the authoritative specification and the upstream-verified vs `draft-finneycurves-rs` domain-tag contract (`schnorr`, `ecdh`, `ellswift`, `musig2`), and [`vectors/`](../vectors/SCHEMA.md) (`finney{384,512}_protocols_v1.json`) for the 88 cross-checked JSON protocol vectors. Black-box testing against `roasbeef/finneycurves` confirmed that Go's `priv.Sign(msg, nil)` uses **zero-aux masking** (`aux_rand = [0u8; L]`), matching our recommendation in §2.5.
 
 This document surveys how BIP-340-style Schnorr signatures are specified across the 384-bit / 512-bit Koblitz-curve ecosystem, identifies subtle interoperability and security traps across existing implementations, and recommends a concrete Rust architecture for Phase 2 of `finneycurves-rs`.
 

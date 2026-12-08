@@ -606,6 +606,659 @@ impl_vector_generator!(
     seed: 0x5120_F14E_2026_0002
 );
 
+macro_rules! impl_protocol_vector_generator {
+    (
+        fn_name: $fn_name:ident,
+        mod_name: $m:ident,
+        curve_label: $curve_label:expr,
+        sys_label: $sys_label:expr,
+        hash_name: $hash_name:expr,
+        len: $len:expr,
+        comp_len: $comp_len:expr,
+        sig_len: $sig_len:expr,
+        ell_len: $ell_len:expr,
+        glv_shift: $s_bits:expr,
+        seed: $seed:expr
+    ) => {
+        #[allow(clippy::too_many_lines)]
+        fn $fn_name() -> String {
+            use finneycurves::elliptic_curve::ops::Reduce;
+            use finneycurves::sha2::Digest;
+
+            let p = parse_hex($m::MODULUS_HEX);
+            let n = parse_hex($m::ORDER_HEX);
+            let lambda = BigUint::from_bytes_be($m::LAMBDA.to_repr().as_slice());
+            let mut rng = Rng::new($seed);
+
+            let mut j = String::with_capacity(196 * 1024);
+            writeln!(j, "{{").unwrap();
+            writeln!(j, "  \"schema\": \"finneycurves-protocols-v1\",").unwrap();
+            writeln!(j, "  \"curve\": \"{}\",", $curve_label).unwrap();
+            writeln!(j, "  \"systematic_name\": \"{}\",", $sys_label).unwrap();
+            writeln!(j, "  \"hash_function\": \"{}\",", $hash_name).unwrap();
+            writeln!(j, "  \"field_bytes\": {},", $len).unwrap();
+
+            // Explicit upstream-vs-draft registry right inside the JSON header for Go/C consumers!
+            writeln!(j, "  \"domain_tags_and_status\": {{").unwrap();
+            writeln!(
+                j,
+                "    \"schnorr_status\": \"upstream-verified (github.com/roasbeef/finneycurves)\","
+            )
+            .unwrap();
+            writeln!(j, "    \"schnorr_aux_tag\": \"{}\",", $m::schnorr::AUX_TAG).unwrap();
+            writeln!(j, "    \"schnorr_nonce_tag\": \"{}\",", $m::schnorr::NONCE_TAG).unwrap();
+            writeln!(
+                j,
+                "    \"schnorr_challenge_tag\": \"{}\",",
+                $m::schnorr::CHALLENGE_TAG
+            )
+            .unwrap();
+            writeln!(
+                j,
+                "    \"schnorr_nil_aux_rule\": \"zero-masked (aux_rand = 0x00^field_bytes, matching Go Sign(msg, nil))\","
+            )
+            .unwrap();
+            writeln!(
+                j,
+                "    \"ecdh_point_status\": \"upstream-verified (ScalarMult)\","
+            )
+            .unwrap();
+            writeln!(
+                j,
+                "    \"ecdh_kdf_status\": \"draft-finneycurves-rs ({}(encode_compressed(d * P)))\",",
+                $hash_name
+            )
+            .unwrap();
+            writeln!(
+                j,
+                "    \"ellswift_codec_status\": \"pure-algebraic-bip324 (tag-free; MINUS_3_SQRT = (-3)^((p+1)/4) mod p)\","
+            )
+            .unwrap();
+            writeln!(
+                j,
+                "    \"ellswift_minus_3_sqrt\": \"{}\",",
+                hex_encode($m::MINUS_3_SQRT.to_bytes().as_slice())
+            )
+            .unwrap();
+            writeln!(
+                j,
+                "    \"ellswift_hash_tags_status\": \"draft-finneycurves-rs (must match on Go side for deterministic create & BIP-324 XDH)\","
+            )
+            .unwrap();
+            writeln!(
+                j,
+                "    \"ellswift_create_tag_draft\": \"{}\",",
+                $m::ellswift::CREATE_TAG_DRAFT
+            )
+            .unwrap();
+            writeln!(
+                j,
+                "    \"ellswift_xdh_tag_draft\": \"{}\",",
+                $m::ellswift::XDH_TAG_DRAFT
+            )
+            .unwrap();
+            writeln!(
+                j,
+                "    \"musig2_final_sig_status\": \"upstream-verified (reuses schnorr_challenge_tag; verifies under Go PublicKey.Verify)\","
+            )
+            .unwrap();
+            writeln!(
+                j,
+                "    \"musig2_internal_tags_status\": \"draft-finneycurves-rs (must match on Go side for KeyAgg, NonceGen, and Session)\","
+            )
+            .unwrap();
+            writeln!(
+                j,
+                "    \"musig2_keyagg_list_tag_draft\": \"{}\",",
+                $m::musig2::KEYAGG_LIST_TAG_DRAFT
+            )
+            .unwrap();
+            writeln!(
+                j,
+                "    \"musig2_keyagg_coeff_tag_draft\": \"{}\",",
+                $m::musig2::KEYAGG_COEFF_TAG_DRAFT
+            )
+            .unwrap();
+            writeln!(
+                j,
+                "    \"musig2_aux_tag_draft\": \"{}\",",
+                $m::musig2::AUX_TAG_DRAFT
+            )
+            .unwrap();
+            writeln!(
+                j,
+                "    \"musig2_nonce_tag_draft\": \"{}\",",
+                $m::musig2::NONCE_TAG_DRAFT
+            )
+            .unwrap();
+            writeln!(
+                j,
+                "    \"musig2_det_nonce_tag_draft\": \"{}\",",
+                $m::musig2::DET_NONCE_TAG_DRAFT
+            )
+            .unwrap();
+            writeln!(
+                j,
+                "    \"musig2_noncecoef_tag_draft\": \"{}\"",
+                $m::musig2::NONCECOEF_TAG_DRAFT
+            )
+            .unwrap();
+            writeln!(j, "  }},").unwrap();
+
+            // 1. schnorr_sign_verify (upstream-verified against Go Sign & Verify)
+            let cliffs = glv_cliff_scalars(&n, &lambda, $s_bits);
+            let mut sk_cases: Vec<(String, [u8; $len])> = vec![
+                ("sk_1_generator".to_string(), big_to_be::<$len>(&BigUint::from(1u32))),
+                ("sk_2".to_string(), big_to_be::<$len>(&BigUint::from(2u32))),
+                ("sk_n_minus_1".to_string(), big_to_be::<$len>(&(&n - 1u32))),
+                ("sk_lambda".to_string(), big_to_be::<$len>(&lambda)),
+            ];
+            if let Some((lbl, sc_big)) = cliffs.first() {
+                sk_cases.push((format!("sk_{lbl}"), big_to_be::<$len>(sc_big)));
+            }
+            for i in 0..3 {
+                let raw = rng.next_bytes::<$len>();
+                let val = (BigUint::from_bytes_be(&raw) % (&n - 1u32)) + 1u32;
+                sk_cases.push((format!("sk_rand_{i}"), big_to_be::<$len>(&val)));
+            }
+
+            let msg_cases: Vec<(&str, Vec<u8>)> = vec![
+                ("empty", Vec::new()),
+                ("1b", vec![0x61]),
+                ("field_width", (0..$len).map(|i| (i as u8).wrapping_mul(13)).collect()),
+                ("sha_block_128b", (0..128).map(|i| (i as u8).wrapping_mul(29) ^ 0x5a).collect()),
+                ("multiblock_257b", (0..257).map(|i| ((i * 17 + 3) & 0xff) as u8).collect()),
+            ];
+
+            struct SchnorrSignRec {
+                label: String,
+                sk: String,
+                pk: String,
+                msg: String,
+                aux: Option<String>,
+                sig: String,
+            }
+            let mut schnorr_sign_recs = Vec::new();
+            for (ki, (klbl, sk_bytes)) in sk_cases.iter().enumerate() {
+                let sk = $m::schnorr::SigningKey::from_bytes(sk_bytes).unwrap();
+                let pk_hex = hex_encode(&sk.verifying_key().to_bytes());
+                let (mlbl, msg) = &msg_cases[ki % msg_cases.len()];
+
+                // Deterministic (aux == None / nil in Go)
+                let sig_det = sk.sign_deterministic(msg).unwrap();
+                schnorr_sign_recs.push(SchnorrSignRec {
+                    label: format!("{klbl}_{mlbl}_det"),
+                    sk: hex_encode(sk_bytes),
+                    pk: pk_hex.clone(),
+                    msg: hex_encode(msg),
+                    aux: None,
+                    sig: hex_encode(&sig_det.to_bytes()),
+                });
+
+                // Hedged with explicit aux_rand
+                let aux = rng.next_bytes::<$len>();
+                let sig_aux = sk.sign_with_aux(msg, &aux).unwrap();
+                schnorr_sign_recs.push(SchnorrSignRec {
+                    label: format!("{klbl}_{mlbl}_aux"),
+                    sk: hex_encode(sk_bytes),
+                    pk: pk_hex,
+                    msg: hex_encode(msg),
+                    aux: Some(hex_encode(&aux)),
+                    sig: hex_encode(&sig_aux.to_bytes()),
+                });
+            }
+
+            writeln!(j, "  \"schnorr_sign_verify\": [").unwrap();
+            for (i, r) in schnorr_sign_recs.iter().enumerate() {
+                let comma = if i + 1 < schnorr_sign_recs.len() { "," } else { "" };
+                writeln!(
+                    j,
+                    "    {{ \"label\": \"{}\", \"status\": \"upstream-verified\", \"sk\": \"{}\", \"xonly_pk\": \"{}\", \"msg\": \"{}\", \"aux\": {}, \"sig\": \"{}\" }}{comma}",
+                    r.label,
+                    r.sk,
+                    r.pk,
+                    r.msg,
+                    json_opt(r.aux.as_deref()),
+                    r.sig,
+                )
+                .unwrap();
+            }
+            writeln!(j, "  ],").unwrap();
+
+            // 2. schnorr_verify_only (positive + negative edge cases, upstream-verified against Go)
+            struct VerifyOnlyRec {
+                label: &'static str,
+                pk: String,
+                msg: String,
+                sig: String,
+                valid: bool,
+            }
+            let base_sk = $m::schnorr::SigningKey::from_bytes(&sk_cases[0].1).unwrap();
+            let base_pk = base_sk.verifying_key().to_bytes();
+            let base_msg = b"Finney Schnorr verification vector";
+            let base_sig = base_sk.sign_deterministic(base_msg).unwrap().to_bytes();
+
+            let mut r_eq_p = base_sig;
+            r_eq_p[..$len].copy_from_slice(&big_to_be::<$len>(&p));
+
+            let mut s_eq_n = base_sig;
+            s_eq_n[$len..].copy_from_slice(&big_to_be::<$len>(&n));
+
+            let mut flip_r = base_sig;
+            flip_r[$len - 1] ^= 0x01;
+
+            let mut flip_s = base_sig;
+            flip_s[$sig_len - 1] ^= 0x01;
+
+            // Quadratic-twist x-only public key
+            let mut twist_pk = [0u8; $len];
+            for cand_x in 1u32..40 {
+                let cx = BigUint::from(cand_x);
+                let xb = big_to_be::<$len>(&cx);
+                if bool::from($m::decode_xonly(&xb).is_none()) {
+                    twist_pk = xb;
+                    break;
+                }
+            }
+
+            // Signature crafted for odd-y nonce point -R (passes X == r*Z^2, fails even-Y check!)
+            let mut odd_r_sig = [0u8; $sig_len];
+            let mut k_cand = $m::Scalar::ONE;
+            loop {
+                let r_pt = $m::mul_base_ct(&k_cand).to_affine();
+                if bool::from(r_pt.y_is_odd()) {
+                    let mut rb = [0u8; $len];
+                    rb.copy_from_slice(r_pt.x().as_slice());
+                    let mut hc = $m::schnorr::tagged_hash_new($m::schnorr::CHALLENGE_TAG.as_bytes());
+                    hc.update(&rb);
+                    hc.update(&base_pk);
+                    hc.update(base_msg);
+                    let ed: $m::FieldBytes = hc.finalize();
+                    let e = <$m::Scalar as Reduce<$m::FieldBytes>>::reduce(&ed);
+                    let s_bad = k_cand + e * (**base_sk.signing_scalar());
+                    odd_r_sig[..$len].copy_from_slice(&rb);
+                    odd_r_sig[$len..].copy_from_slice(s_bad.to_repr().as_slice());
+                    break;
+                }
+                k_cand += $m::Scalar::ONE;
+            }
+
+            let verify_only = vec![
+                VerifyOnlyRec {
+                    label: "valid_baseline",
+                    pk: hex_encode(&base_pk),
+                    msg: hex_encode(base_msg),
+                    sig: hex_encode(&base_sig),
+                    valid: true,
+                },
+                VerifyOnlyRec {
+                    label: "invalid_r_equals_p",
+                    pk: hex_encode(&base_pk),
+                    msg: hex_encode(base_msg),
+                    sig: hex_encode(&r_eq_p),
+                    valid: false,
+                },
+                VerifyOnlyRec {
+                    label: "invalid_s_equals_n",
+                    pk: hex_encode(&base_pk),
+                    msg: hex_encode(base_msg),
+                    sig: hex_encode(&s_eq_n),
+                    valid: false,
+                },
+                VerifyOnlyRec {
+                    label: "invalid_pk_equals_p",
+                    pk: hex_encode(&big_to_be::<$len>(&p)),
+                    msg: hex_encode(base_msg),
+                    sig: hex_encode(&base_sig),
+                    valid: false,
+                },
+                VerifyOnlyRec {
+                    label: "invalid_pk_on_quadratic_twist",
+                    pk: hex_encode(&twist_pk),
+                    msg: hex_encode(base_msg),
+                    sig: hex_encode(&base_sig),
+                    valid: false,
+                },
+                VerifyOnlyRec {
+                    label: "invalid_negated_nonce_odd_ry",
+                    pk: hex_encode(&base_pk),
+                    msg: hex_encode(base_msg),
+                    sig: hex_encode(&odd_r_sig),
+                    valid: false,
+                },
+                VerifyOnlyRec {
+                    label: "invalid_flipped_r_bit",
+                    pk: hex_encode(&base_pk),
+                    msg: hex_encode(base_msg),
+                    sig: hex_encode(&flip_r),
+                    valid: false,
+                },
+                VerifyOnlyRec {
+                    label: "invalid_flipped_s_bit",
+                    pk: hex_encode(&base_pk),
+                    msg: hex_encode(base_msg),
+                    sig: hex_encode(&flip_s),
+                    valid: false,
+                },
+                VerifyOnlyRec {
+                    label: "invalid_wrong_message",
+                    pk: hex_encode(&base_pk),
+                    msg: hex_encode(b"tampered message"),
+                    sig: hex_encode(&base_sig),
+                    valid: false,
+                },
+            ];
+
+            writeln!(j, "  \"schnorr_verify_only\": [").unwrap();
+            for (i, r) in verify_only.iter().enumerate() {
+                let comma = if i + 1 < verify_only.len() { "," } else { "" };
+                writeln!(
+                    j,
+                    "    {{ \"label\": \"{}\", \"status\": \"upstream-verified\", \"xonly_pk\": \"{}\", \"msg\": \"{}\", \"sig\": \"{}\", \"valid\": {} }}{comma}",
+                    r.label, r.pk, r.msg, r.sig, r.valid,
+                )
+                .unwrap();
+            }
+            writeln!(j, "  ],").unwrap();
+
+            // 3. xonly_tweak (Taproot key tweaking, upstream-verified point & Schnorr sig in Go)
+            writeln!(j, "  \"xonly_tweak\": [").unwrap();
+            let tweak_vals = [2u64, 7, 42, 1337];
+            for (i, &tv) in tweak_vals.iter().enumerate() {
+                let comma = if i + 1 < tweak_vals.len() { "," } else { "" };
+                let sk = $m::schnorr::SigningKey::from_bytes(&sk_cases[i].1).unwrap();
+                let t = $m::Scalar::from_u64(tv);
+                let mut t_bytes = [0u8; $len];
+                t_bytes.copy_from_slice(t.to_repr().as_slice());
+                let (tw_vk, y_odd) = sk.verifying_key().tweak_add(&t).unwrap();
+                let tw_sk = sk.tweak_add(&t).unwrap();
+                let msg = b"tweaked key signature";
+                let sig = tw_sk.sign_deterministic(msg).unwrap();
+                writeln!(
+                    j,
+                    "    {{ \"label\": \"tweak_{i}\", \"status\": \"upstream-verified\", \"base_sk\": \"{}\", \"base_xonly_pk\": \"{}\", \"tweak\": \"{}\", \"tweaked_xonly_pk\": \"{}\", \"y_was_odd\": {}, \"msg\": \"{}\", \"tweaked_sig\": \"{}\" }}{comma}",
+                    hex_encode(&sk_cases[i].1),
+                    hex_encode(&sk.verifying_key().to_bytes()),
+                    hex_encode(&t_bytes),
+                    hex_encode(&tw_vk.to_bytes()),
+                    bool::from(y_odd),
+                    hex_encode(msg),
+                    hex_encode(&sig.to_bytes()),
+                )
+                .unwrap();
+            }
+            writeln!(j, "  ],").unwrap();
+
+            // 4. ecdh (raw point upstream-verified; hashed KDF draft-finneycurves-rs)
+            writeln!(j, "  \"ecdh\": [").unwrap();
+            for i in 0..4 {
+                let comma = if i + 1 < 4 { "," } else { "" };
+                let a_bytes = sk_cases[i].1;
+                let b_bytes = sk_cases[i + 1].1;
+                let a_nz = $m::NonZeroScalar::from_repr(a_bytes.into()).unwrap();
+                let b_nz = $m::NonZeroScalar::from_repr(b_bytes.into()).unwrap();
+                let pk_a = $m::encode_compressed(&$m::mul_base_ct(&a_nz).to_affine()).unwrap();
+                let pk_b_pt = $m::mul_base_ct(&b_nz).to_affine();
+                let pk_b = $m::encode_compressed(&pk_b_pt).unwrap();
+                let shared_pt = $m::ecdh::diffie_hellman_point(&a_nz, &pk_b_pt).unwrap();
+                let shared_kdf = $m::ecdh::diffie_hellman(&a_nz, &pk_b_pt).unwrap();
+                writeln!(
+                    j,
+                    "    {{ \"label\": \"ecdh_pair_{i}\", \"point_status\": \"upstream-verified\", \"kdf_status\": \"draft-finneycurves-rs\", \"alice_sk\": \"{}\", \"alice_pk_compressed\": \"{}\", \"bob_sk\": \"{}\", \"bob_pk_compressed\": \"{}\", \"shared_x\": \"{}\", \"shared_y\": \"{}\", \"kdf_sha_compressed\": \"{}\" }}{comma}",
+                    hex_encode(&a_bytes),
+                    hex_encode(&pk_a),
+                    hex_encode(&b_bytes),
+                    hex_encode(&pk_b),
+                    hex_encode(shared_pt.x().as_slice()),
+                    hex_encode(shared_pt.y().as_slice()),
+                    hex_encode(&shared_kdf),
+                )
+                .unwrap();
+            }
+            writeln!(j, "  ],").unwrap();
+
+            // 5. ellswift_decode (pure BIP-324 XSwiftEC algebra, tag-free!) & ellswift_xdh (draft tags)
+            let mut deg_ell = [0u8; $ell_len];
+            for cand_u in 1u64..100 {
+                let u_fe = $m::FieldElement::from_u64(cand_u);
+                let neg_rhs = -(u_fe.square() * u_fe + $m::EQUATION_B);
+                if let Some(t_fe) = neg_rhs.sqrt().into_option()
+                    && !bool::from(t_fe.is_zero())
+                {
+                    deg_ell[..$len].copy_from_slice(u_fe.to_bytes().as_slice());
+                    deg_ell[$len..].copy_from_slice(t_fe.to_bytes().as_slice());
+                    break;
+                }
+            }
+            let mut u_eq_p_ell = [0u8; $ell_len];
+            u_eq_p_ell[..$len].copy_from_slice(&big_to_be::<$len>(&p));
+            u_eq_p_ell[$len..].copy_from_slice(&big_to_be::<$len>(&(&p + 1u32)));
+
+            let ell_decode_inputs: [(&str, [u8; $ell_len]); 5] = [
+                ("all_zero_u0_t0", [0u8; $ell_len]),
+                ("all_ff_noncanonical_mod_p", [0xffu8; $ell_len]),
+                ("u_equals_p_t_equals_p_plus_1", u_eq_p_ell),
+                ("degenerate_u3_plus_t2_plus_7_eq_0", deg_ell),
+                ("pseudo_random_bytes", rng.next_bytes::<$ell_len>()),
+            ];
+
+            writeln!(j, "  \"ellswift_decode\": [").unwrap();
+            for (i, (lbl, raw)) in ell_decode_inputs.iter().enumerate() {
+                let comma = if i + 1 < ell_decode_inputs.len() { "," } else { "" };
+                let ell = $m::ellswift::EllSwiftPubKey::from_bytes(*raw);
+                let x = ell.decode_xonly();
+                writeln!(
+                    j,
+                    "    {{ \"label\": \"{lbl}\", \"status\": \"pure-algebraic-bip324\", \"ellswift\": \"{}\", \"xonly_pk\": \"{}\" }}{comma}",
+                    hex_encode(raw),
+                    hex_encode(&x),
+                )
+                .unwrap();
+            }
+            writeln!(j, "  ],").unwrap();
+
+            writeln!(j, "  \"ellswift_xdh\": [").unwrap();
+            for i in 0..3 {
+                let comma = if i + 1 < 3 { "," } else { "" };
+                let a_sk_bytes = sk_cases[i].1;
+                let b_sk_bytes = sk_cases[i + 2].1;
+                let a_sk = $m::NonZeroScalar::from_repr(a_sk_bytes.into()).unwrap();
+                let b_sk = $m::NonZeroScalar::from_repr(b_sk_bytes.into()).unwrap();
+                let a_aux = rng.next_bytes::<$len>();
+                let b_aux = rng.next_bytes::<$len>();
+                let a_ell = $m::ellswift::EllSwiftPubKey::create_from_secret_with_aux(&a_sk, &a_aux);
+                let b_ell = $m::ellswift::EllSwiftPubKey::create_from_secret_with_aux(&b_sk, &b_aux);
+                let raw_x = $m::ellswift::ecdh_xonly_raw(&b_ell, &a_sk);
+                let xdh_key = $m::ellswift::bip324_ecdh_xonly(&b_ell, &a_ell, &a_sk, true);
+                writeln!(
+                    j,
+                    "    {{ \"label\": \"bip324_handshake_{i}\", \"raw_x_status\": \"upstream-verified\", \"tags_status\": \"draft-finneycurves-rs\", \"alice_sk\": \"{}\", \"alice_aux\": \"{}\", \"alice_ellswift\": \"{}\", \"alice_xonly_pk\": \"{}\", \"bob_sk\": \"{}\", \"bob_aux\": \"{}\", \"bob_ellswift\": \"{}\", \"bob_xonly_pk\": \"{}\", \"shared_x_raw\": \"{}\", \"bip324_xdh_shared_secret\": \"{}\" }}{comma}",
+                    hex_encode(&a_sk_bytes),
+                    hex_encode(&a_aux),
+                    hex_encode(a_ell.as_bytes()),
+                    hex_encode(&a_ell.decode_xonly()),
+                    hex_encode(&b_sk_bytes),
+                    hex_encode(&b_aux),
+                    hex_encode(b_ell.as_bytes()),
+                    hex_encode(&b_ell.decode_xonly()),
+                    hex_encode(&raw_x),
+                    hex_encode(&xdh_key),
+                )
+                .unwrap();
+            }
+            writeln!(j, "  ],").unwrap();
+
+            // 6. musig2 (internal tags draft-finneycurves-rs; final agg_sig upstream-verified by Go Schnorr Verify!)
+            writeln!(j, "  \"musig2\": [").unwrap();
+            let sk1 = sk_cases[0].1; // d = 1 (odd Gy on Finney-384!)
+            let sk2 = sk_cases[1].1;
+            let sk3 = sk_cases[4].1;
+            let pk_of = |skb: &[u8; $len]| -> [u8; $comp_len] {
+                let nz = $m::NonZeroScalar::from_repr((*skb).into()).unwrap();
+                $m::encode_compressed(&$m::mul_base_ct(&nz).to_affine()).unwrap()
+            };
+            let pk1 = pk_of(&sk1);
+            let pk2 = pk_of(&sk2);
+            let pk3 = pk_of(&sk3);
+
+            // Case A: 2-of-2 untweaked
+            {
+                let mut pks = [pk2, pk1];
+                $m::musig2::key_sort(&mut pks);
+                let keyagg = $m::musig2::KeyAggContext::new(&pks).unwrap();
+                let agg_x = keyagg.xonly_pubkey().to_bytes();
+                let msg = b"MuSig2 2-of-2 untweaked vector";
+                let r1 = rng.next_bytes::<$len>();
+                let r2 = rng.next_bytes::<$len>();
+                let (sec1, pub1) =
+                    $m::musig2::nonce_gen_internal(&r1, Some(&sk1), &pk1, Some(&agg_x), Some(msg), None)
+                        .unwrap();
+                let (sec2, pub2) =
+                    $m::musig2::nonce_gen_internal(&r2, Some(&sk2), &pk2, Some(&agg_x), Some(msg), None)
+                        .unwrap();
+                let aggnonce = $m::musig2::nonce_agg(&[pub1, pub2]).unwrap();
+                let sess = $m::musig2::Session::new(keyagg, &aggnonce, msg);
+                let ps1 = sess.sign(sec1, &sk1, &pks).unwrap();
+                let ps2 = sess.sign(sec2, &sk2, &pks).unwrap();
+                let agg_sig = sess.partial_sig_agg(&[ps1, ps2]).unwrap();
+                writeln!(
+                    j,
+                    "    {{ \"label\": \"musig2_2of2_untweaked\", \"final_sig_status\": \"upstream-verified\", \"internal_tags_status\": \"draft-finneycurves-rs\", \"pubkeys_sorted\": [\"{}\", \"{}\"], \"plain_tweak\": null, \"xonly_tweak\": null, \"agg_xonly_pk\": \"{}\", \"aggnonce\": \"{}\", \"msg\": \"{}\", \"partial_sigs\": [\"{}\", \"{}\"], \"agg_sig\": \"{}\" }},",
+                    hex_encode(&pks[0]),
+                    hex_encode(&pks[1]),
+                    hex_encode(&agg_x),
+                    hex_encode(&aggnonce.to_bytes()),
+                    hex_encode(msg),
+                    hex_encode(&ps1),
+                    hex_encode(&ps2),
+                    hex_encode(&agg_sig.to_bytes()),
+                )
+                .unwrap();
+            }
+
+            // Case B: 3-of-3 with chained plain tweak + x-only Taproot tweak
+            {
+                let mut pks = [pk3, pk1, pk2];
+                $m::musig2::key_sort(&mut pks);
+                let mut keyagg = $m::musig2::KeyAggContext::new(&pks).unwrap();
+                let t_plain = big_to_be::<$len>(&BigUint::from(23u32));
+                let t_xonly = big_to_be::<$len>(&BigUint::from(89u32));
+                keyagg = keyagg.apply_tweak(&t_plain, false).unwrap();
+                keyagg = keyagg.apply_tweak(&t_xonly, true).unwrap();
+                let agg_x = keyagg.xonly_pubkey().to_bytes();
+                let msg = b"MuSig2 3-of-3 plain+xonly tweaked vector";
+                let r1 = rng.next_bytes::<$len>();
+                let r2 = rng.next_bytes::<$len>();
+                let r3 = rng.next_bytes::<$len>();
+                let (sec1, pub1) =
+                    $m::musig2::nonce_gen_internal(&r1, Some(&sk1), &pk1, Some(&agg_x), Some(msg), None)
+                        .unwrap();
+                let (sec2, pub2) =
+                    $m::musig2::nonce_gen_internal(&r2, Some(&sk2), &pk2, Some(&agg_x), Some(msg), None)
+                        .unwrap();
+                let (sec3, pub3) =
+                    $m::musig2::nonce_gen_internal(&r3, Some(&sk3), &pk3, Some(&agg_x), Some(msg), None)
+                        .unwrap();
+                let aggnonce = $m::musig2::nonce_agg(&[pub1, pub2, pub3]).unwrap();
+                let sess = $m::musig2::Session::new(keyagg, &aggnonce, msg);
+                let ps1 = sess.sign(sec1, &sk1, &pks).unwrap();
+                let ps2 = sess.sign(sec2, &sk2, &pks).unwrap();
+                let ps3 = sess.sign(sec3, &sk3, &pks).unwrap();
+                let agg_sig = sess.partial_sig_agg(&[ps1, ps2, ps3]).unwrap();
+                writeln!(
+                    j,
+                    "    {{ \"label\": \"musig2_3of3_plain_and_xonly_tweaked\", \"final_sig_status\": \"upstream-verified\", \"internal_tags_status\": \"draft-finneycurves-rs\", \"pubkeys_sorted\": [\"{}\", \"{}\", \"{}\"], \"plain_tweak\": \"{}\", \"xonly_tweak\": \"{}\", \"agg_xonly_pk\": \"{}\", \"aggnonce\": \"{}\", \"msg\": \"{}\", \"partial_sigs\": [\"{}\", \"{}\", \"{}\"], \"agg_sig\": \"{}\" }},",
+                    hex_encode(&pks[0]),
+                    hex_encode(&pks[1]),
+                    hex_encode(&pks[2]),
+                    hex_encode(&t_plain),
+                    hex_encode(&t_xonly),
+                    hex_encode(&agg_x),
+                    hex_encode(&aggnonce.to_bytes()),
+                    hex_encode(msg),
+                    hex_encode(&ps1),
+                    hex_encode(&ps2),
+                    hex_encode(&ps3),
+                    hex_encode(&agg_sig.to_bytes()),
+                )
+                .unwrap();
+            }
+
+            // Case C: 2-of-2 with stateless deterministic_sign for signer 2
+            {
+                let mut pks = [pk2, pk1];
+                $m::musig2::key_sort(&mut pks);
+                let keyagg = $m::musig2::KeyAggContext::new(&pks).unwrap();
+                let agg_x = keyagg.xonly_pubkey().to_bytes();
+                let msg = b"MuSig2 stateless deterministic final signer";
+                let r1 = rng.next_bytes::<$len>();
+                let (sec1, pub1) =
+                    $m::musig2::nonce_gen_internal(&r1, Some(&sk1), &pk1, Some(&agg_x), Some(msg), None)
+                        .unwrap();
+                let other_agg = $m::musig2::nonce_agg(&[pub1]).unwrap();
+                let det_aux = rng.next_bytes::<$len>();
+                let (pub2, ps2) = $m::musig2::deterministic_sign(
+                    &sk2,
+                    &other_agg,
+                    keyagg,
+                    &pks,
+                    msg,
+                    Some(&det_aux),
+                )
+                .unwrap();
+                let aggnonce = $m::musig2::nonce_agg(&[pub1, pub2]).unwrap();
+                let sess = $m::musig2::Session::new(keyagg, &aggnonce, msg);
+                let ps1 = sess.sign(sec1, &sk1, &pks).unwrap();
+                let agg_sig = sess.partial_sig_agg(&[ps1, ps2]).unwrap();
+                writeln!(
+                    j,
+                    "    {{ \"label\": \"musig2_2of2_deterministic_signer2\", \"final_sig_status\": \"upstream-verified\", \"internal_tags_status\": \"draft-finneycurves-rs\", \"pubkeys_sorted\": [\"{}\", \"{}\"], \"plain_tweak\": null, \"xonly_tweak\": null, \"agg_xonly_pk\": \"{}\", \"aggnonce\": \"{}\", \"msg\": \"{}\", \"partial_sigs\": [\"{}\", \"{}\"], \"agg_sig\": \"{}\" }}",
+                    hex_encode(&pks[0]),
+                    hex_encode(&pks[1]),
+                    hex_encode(&agg_x),
+                    hex_encode(&aggnonce.to_bytes()),
+                    hex_encode(msg),
+                    hex_encode(&ps1),
+                    hex_encode(&ps2),
+                    hex_encode(&agg_sig.to_bytes()),
+                )
+                .unwrap();
+            }
+            writeln!(j, "  ]").unwrap();
+            writeln!(j, "}}").unwrap();
+            j
+        }
+    };
+}
+
+impl_protocol_vector_generator!(
+    fn_name: generate_finney384_protocols_json,
+    mod_name: finney384,
+    curve_label: "Finney-384",
+    sys_label: "secp384k1",
+    hash_name: "SHA-384",
+    len: 48,
+    comp_len: 49,
+    sig_len: 96,
+    ell_len: 96,
+    glv_shift: 575,
+    seed: 0x3840_B340_2026_0011
+);
+
+impl_protocol_vector_generator!(
+    fn_name: generate_finney512_protocols_json,
+    mod_name: finney512,
+    curve_label: "Finney-512",
+    sys_label: "secp512k1",
+    hash_name: "SHA-512",
+    len: 64,
+    comp_len: 65,
+    sig_len: 128,
+    ell_len: 128,
+    glv_shift: 768,
+    seed: 0x5120_B340_2026_0022
+);
+
 fn verify_or_write(path: &Path, expected: &str, check_only: bool) {
     if check_only {
         let actual = fs::read_to_string(path)
@@ -633,7 +1286,19 @@ fn main() {
 
     let json384 = generate_finney384_json();
     let json512 = generate_finney512_json();
+    let proto384 = generate_finney384_protocols_json();
+    let proto512 = generate_finney512_protocols_json();
 
     verify_or_write(&root.join("finney384_v1.json"), &json384, check_only);
     verify_or_write(&root.join("finney512_v1.json"), &json512, check_only);
+    verify_or_write(
+        &root.join("finney384_protocols_v1.json"),
+        &proto384,
+        check_only,
+    );
+    verify_or_write(
+        &root.join("finney512_protocols_v1.json"),
+        &proto512,
+        check_only,
+    );
 }

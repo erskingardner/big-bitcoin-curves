@@ -11,6 +11,7 @@ Every external document, paper, standard, or tool consulted during the design an
    - `docs/wiki/implementation/schnorr.md` (Phase 2 Schnorr design survey in `docs/SCHNORR_DESIGN.md`)
    - `docs/wiki/implementation/secp512k1-package.md` (Phase 2 Finney-512 Schnorr tag survey in `docs/SCHNORR_DESIGN.md`)
    - `docs/wiki/open-questions.md` (Phase 2 interoperability & `dudect` survey in `docs/SCHNORR_DESIGN.md`)
+   - `docs/wiki/concepts/selection-rules.md`, `docs/wiki/concepts/two-cycle.md`, `docs/wiki/concepts/libsecp256k1-techniques.md` (curve-generation rule comparison vs `callebtc/secp384k1`)
    - *Scope:* Consulted strictly to confirm published curve constants (`p`, `n`, `b`, `Gx`, `Gy`, `beta`, `lambda`), high-level curve properties (twist cofactor 3, `j = 0` twist warning), and Phase 2 Schnorr specification metadata (`SHA-384` / `SHA-512` tagged-hash names and wire widths). No Go or Lean source files were read.
 
 ## Formal Synthesis Tooling
@@ -63,4 +64,9 @@ Every external document, paper, standard, or tool consulted during the design an
     - Arm Architecture Reference Manual for A-profile architecture, `FEAT_DIT` (`PSTATE.DIT` Data Independent Timing bit, ARMv8.4-A), disabling data-value-dependent execution fast-paths on zero operands.
 
 13. **Curve Parameter & 384-Bit Schnorr Scaling Comparison Documentation (`callebtc/secp384k1`)**:
-    - `callebtc/secp384k1` (`https://github.com/callebtc/secp384k1`, `README.md`, `doc/secp384k1_migration_plan.md`) and `roasbeef/finneycurves` (`docs/wiki/curves/smallest-c.md`, `docs/wiki/concepts/selection-rules.md`): consulted strictly for curve-parameter selection rule comparison (`c = 25,454,517, b = 10` vs `c = 225,114,369, b = 7`) and 384-bit BIP-340 tagged-hash conventions (`docs/SCHNORR_DESIGN.md`). No C or Go arithmetic code was copied.
+    - `callebtc/secp384k1` (`https://github.com/callebtc/secp384k1`, `README.md`, `doc/secp384k1_migration_plan.md`) and `roasbeef/finneycurves` (`docs/wiki/curves/smallest-c.md`, `docs/wiki/concepts/selection-rules.md`): consulted strictly for curve-parameter selection rule comparison (`c = 25,454,517, b = 10` vs `c = 225,114,369, b = 7`) and 384-bit BIP-340 / BIP-324 / BIP-327 scaling conventions (`docs/SCHNORR_DESIGN.md`, `docs/PROTOCOL_SPECS.md`). No C or Go arithmetic code was copied.
+
+14. **Taproot Key Tweaking, ElligatorSwift & MuSig2 Protocol Specifications**:
+    - P. Wuille, J. Nick, and A. Towns, *"BIP-341: Taproot: SegWit version 1 spending rules,"* 2020 (`https://bips.dev/341/`, x-only public/secret key tweaking semantics).
+    - D. Strateman, P. Wuille, S. Provoost, et al., *"BIP-324: Version 2 P2P Encrypted Transport Protocol,"* 2023 (`https://bips.dev/324/`, `XSwiftEC`, `XSwiftECInv`, and directional ElligatorSwift x-only ECDH; based on J. Chavez-Saab, F. Rodríguez-Henríquez, and M. Tibouchi, *"SwiftEC: Shallue-van de Woestijne Indifferentiable Function to Elliptic Curves,"* ASIACRYPT 2022).
+    - J. Nick, T. Ruffing, and E. Jin, *"BIP-327: MuSig2 for BIP340-Compatible Multi-Signatures,"* 2024 (`https://bips.dev/327/`, `KeySort`, `KeyAgg`, `ApplyTweak`, `NonceGen`, `NonceAgg`, `Sign`, `DeterministicSign`, `PartialSigVerify`, `PartialSigAgg`).

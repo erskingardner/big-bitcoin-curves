@@ -26,6 +26,10 @@ jobs:
       - uses: Swatinem/rust-cache@v2
       - name: Check formatting
         run: cargo fmt --all -- --check
+      - name: Check core-only (--no-default-features, bigint & fiat)
+        run: |
+          cargo check --no-default-features
+          RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo check --no-default-features
       - name: Clippy (bigint backend)
         run: cargo clippy --all-targets -- -D warnings
       - name: Clippy (fiat backend)
@@ -86,7 +90,7 @@ jobs:
           go-version: "1.24"
       - name: Verify committed src/fiat/*.rs against fresh fiat-crypto v0.1.6 synthesis
         run: ./scripts/regen-fiat.sh --check
-      - name: Verify all 340 v1 test vectors against roasbeef/finneycurves (Go)
+      - name: Verify all 428 core & protocol v1 test vectors against roasbeef/finneycurves (Go)
         run: ./scripts/crosscheck-go.sh
 
   supply-chain:

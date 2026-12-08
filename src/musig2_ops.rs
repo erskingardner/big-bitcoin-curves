@@ -1,0 +1,887 @@
+//! BIP-327 MuSig2 two-nonce multi-signatures instantiated for [`crate::finney384::musig2`]
+//! (`SHA-384`, 48B scalars, 49B compressed keys, 98B nonces, 96B final Schnorr signatures) and
+//! [`crate::finney512::musig2`] (`SHA-512`, 64B scalars, 65B compressed keys, 130B nonces, 128B
+//! final Schnorr signatures).
+//!
+//! # Interoperability & Specification Status
+//!
+//! - **Final aggregate signature (`partial_sig_agg` -> [`super::schnorr::Signature`]):**
+//!   **Upstream-verified wire format!** Because the challenge hash reuses upstream's exact
+//!   [`super::schnorr::CHALLENGE_TAG`] (`"secp384k1/challenge"` or `"secp512k1/challenge"`),
+//!   every MuSig2 aggregate signature verifies directly under `github.com/roasbeef/finneycurves`
+//!   `PublicKey.Verify(msg, &sig)` with zero verifier modifications.
+//! - **MuSig2-internal domain-separation tags (`KEYAGG_*_TAG_DRAFT`, `AUX_TAG_DRAFT`,
+//!   `NONCE_TAG_DRAFT`, `DET_NONCE_TAG_DRAFT`, `NONCECOEF_TAG_DRAFT`):**
+//!   **Draft (`finneycurves-rs`)** — upstream `roasbeef/finneycurves` does not implement MuSig2
+//!   yet; a Go implementation must use these exact tag strings (and BIP-327 byte framing scaled to
+//!   `48`/`49` or `64`/`65` bytes) to interoperate on key aggregation, nonces, and partial sigs.
+//!
+//! # Compile-Time Nonce-Reuse Prevention
+//!
+//! [`SecNonce`] intentionally omits `Copy` and `Clone`, implements [`ZeroizeOnDrop`], and is
+//! consumed **by value** in [`Session::sign`], making secret-nonce reuse across two signing calls
+//! a compile-time error in safe Rust.
+
+macro_rules! impl_musig2 {
+    (
+        hasher: $hasher:ty,
+        field_bytes_len: $field_len:expr,
+        compressed_len: $compressed_len:expr,
+        pubnonce_len: $pubnonce_len:expr,
+        keyagg_list_tag: $keyagg_list_tag:expr,
+        keyagg_coeff_tag: $keyagg_coeff_tag:expr,
+        aux_tag: $aux_tag:expr,
+        nonce_tag: $nonce_tag:expr,
+        det_nonce_tag: $det_nonce_tag:expr,
+        noncecoef_tag: $noncecoef_tag:expr
+    ) => {
+        use super::{
+            AffinePoint, FieldBytes, NonZeroScalar, ProjectivePoint, Scalar, decode_compressed,
+            encode_compressed, encode_xonly, lincomb_two_affine_vartime_jac, mul_base_ct, mul_ct,
+            schnorr::{CHALLENGE_TAG, Signature, VerifyingKey, tagged_hash_new},
+        };
+        use core::fmt;
+        use elliptic_curve::{
+            ff::PrimeField,
+            ops::Reduce,
+            point::AffineCoordinates,
+            rand_core::TryCryptoRng,
+            subtle::{ConditionallySelectable, ConstantTimeEq},
+            zeroize::{Zeroize, ZeroizeOnDrop},
+        };
+        use sha2::Digest;
+
+        /// Status of final MuSig2 aggregate signatures (`partial_sig_agg`).
+        pub const AGG_SIG_STATUS: &str =
+            "upstream-verified (verifies under roasbeef/finneycurves Schnorr Verify)";
+
+        /// Status of MuSig2-internal KeyAgg & nonce tags (**draft `finneycurves-rs`**).
+        pub const INTERNAL_TAGS_STATUS: &str = "draft-finneycurves-rs";
+
+        /// Draft BIP-327 KeyAgg list hash tag (`"secp{384,512}k1/MuSig2/KeyAgg list"`).
+        pub const KEYAGG_LIST_TAG_DRAFT: &str = $keyagg_list_tag;
+
+        /// Draft BIP-327 KeyAgg coefficient hash tag (`"secp{384,512}k1/MuSig2/KeyAgg coefficient"`).
+        pub const KEYAGG_COEFF_TAG_DRAFT: &str = $keyagg_coeff_tag;
+
+        /// Draft BIP-327 nonce auxiliary-mask hash tag (`"secp{384,512}k1/MuSig2/aux"`).
+        pub const AUX_TAG_DRAFT: &str = $aux_tag;
+
+        /// Draft BIP-327 nonce derivation hash tag (`"secp{384,512}k1/MuSig2/nonce"`).
+        pub const NONCE_TAG_DRAFT: &str = $nonce_tag;
+
+        /// Draft BIP-327 stateless deterministic nonce hash tag (`"secp{384,512}k1/MuSig2/deterministic/nonce"`).
+        pub const DET_NONCE_TAG_DRAFT: &str = $det_nonce_tag;
+
+        /// Draft BIP-327 nonce binding-coefficient hash tag (`"secp{384,512}k1/MuSig2/noncecoef"`).
+        pub const NONCECOEF_TAG_DRAFT: &str = $noncecoef_tag;
+
+        /// Compressed SEC 1 individual public-key size (`49` bytes on Finney-384; `65` bytes on Finney-512).
+        pub const PLAIN_PK_SIZE: usize = $compressed_len;
+
+        /// Serialized two-point public/aggregate nonce size (`98` bytes on Finney-384; `130` bytes on Finney-512).
+        pub const PUBNONCE_SIZE: usize = $pubnonce_len;
+
+        /// Errors returned by MuSig2 key aggregation, tweaking, nonce processing, or signing.
+        #[derive(Copy, Clone, Debug, Eq, PartialEq)]
+        pub enum MusigError {
+            /// Empty participant list or empty nonce list.
+            EmptyInputs,
+            /// An individual compressed public key failed SEC 1 decoding.
+            InvalidPublicKey(usize),
+            /// A tweak scalar was non-canonical (`>= n`) or resulted in the point at infinity.
+            InvalidTweak,
+            /// The aggregated public key summed to the point at infinity.
+            InfiniteAggregateKey,
+            /// A secret key was zero or non-canonical (`>= n`), or did not match `SecNonce`'s pubkey.
+            InvalidSecretKey,
+            /// Signer's public key is not present in the session's `pubkeys` list.
+            SignerNotInPubkeys,
+            /// A serialized public or aggregate nonce contained an invalid point encoding.
+            InvalidNonce,
+            /// Derived secret nonce scalar reduced to `0 mod n` (`~2^-383` / `~2^-511`).
+            ZeroNonce,
+            /// A partial signature scalar was `>= n` or failed self-verification.
+            InvalidPartialSignature(usize),
+            /// External RNG failed while generating nonce randomness.
+            RngFailure,
+        }
+
+        impl fmt::Display for MusigError {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                match self {
+                    Self::EmptyInputs => write!(f, "MuSig2 input list must not be empty"),
+                    Self::InvalidPublicKey(i) => {
+                        write!(f, "invalid MuSig2 public key at index {i}")
+                    }
+                    Self::InvalidTweak => write!(f, "invalid MuSig2 tweak"),
+                    Self::InfiniteAggregateKey => write!(f, "MuSig2 aggregate key is infinity"),
+                    Self::InvalidSecretKey => write!(f, "invalid or mismatched MuSig2 secret key"),
+                    Self::SignerNotInPubkeys => {
+                        write!(f, "signer public key not in MuSig2 key list")
+                    }
+                    Self::InvalidNonce => write!(f, "invalid MuSig2 public or aggregate nonce"),
+                    Self::ZeroNonce => write!(f, "derived MuSig2 nonce scalar is zero"),
+                    Self::InvalidPartialSignature(i) => {
+                        write!(f, "invalid MuSig2 partial signature at index {i}")
+                    }
+                    Self::RngFailure => write!(f, "RNG failure during MuSig2 nonce generation"),
+                }
+            }
+        }
+
+        /// Sort compressed participant public keys lexicographically in place (`BIP-327` `KeySort`),
+        /// with zero heap allocation.
+        #[inline]
+        pub fn key_sort(pubkeys: &mut [[u8; $compressed_len]]) {
+            pubkeys.sort_unstable();
+        }
+
+        fn hash_keys(pubkeys: &[[u8; $compressed_len]]) -> [u8; $field_len] {
+            let mut h = tagged_hash_new(KEYAGG_LIST_TAG_DRAFT.as_bytes());
+            for pk in pubkeys {
+                h.update(pk);
+            }
+            let digest = h.finalize();
+            let mut out = [0u8; $field_len];
+            out.copy_from_slice(&digest);
+            out
+        }
+
+        fn find_second_key(pubkeys: &[[u8; $compressed_len]]) -> [u8; $compressed_len] {
+            for pk in pubkeys.iter().skip(1) {
+                if pk != &pubkeys[0] {
+                    return *pk;
+                }
+            }
+            [0u8; $compressed_len]
+        }
+
+        fn key_agg_coeff_internal(
+            keys_hash: &[u8; $field_len],
+            second_key: &[u8; $compressed_len],
+            pk: &[u8; $compressed_len],
+        ) -> Scalar {
+            if bool::from(pk.ct_eq(second_key)) {
+                return Scalar::ONE;
+            }
+            let mut h = tagged_hash_new(KEYAGG_COEFF_TAG_DRAFT.as_bytes());
+            h.update(keys_hash);
+            h.update(pk);
+            let digest: FieldBytes = h.finalize();
+            <Scalar as Reduce<FieldBytes>>::reduce(&digest)
+        }
+
+        /// BIP-327 key-aggregation context tracking `(Q, gacc, tacc)` across plain and x-only tweaks.
+        #[derive(Copy, Clone, Debug, Eq, PartialEq)]
+        pub struct KeyAggContext {
+            q: AffinePoint,
+            gacc: Scalar,
+            tacc: Scalar,
+            keys_hash: [u8; $field_len],
+            second_key: [u8; $compressed_len],
+        }
+
+        impl KeyAggContext {
+            /// Aggregate an ordered slice of compressed SEC 1 participant public keys (`BIP-327` `KeyAgg`).
+            ///
+            /// # Errors
+            /// Returns [`MusigError`] if `pubkeys` is empty, any key fails on-curve SEC 1 validation,
+            /// or the weighted aggregate point sums to `IDENTITY`.
+            pub fn new(pubkeys: &[[u8; $compressed_len]]) -> Result<Self, MusigError> {
+                if pubkeys.is_empty() {
+                    return Err(MusigError::EmptyInputs);
+                }
+                let keys_hash = hash_keys(pubkeys);
+                let second_key = find_second_key(pubkeys);
+
+                let mut acc = ProjectivePoint::IDENTITY;
+                for (i, pk_bytes) in pubkeys.iter().enumerate() {
+                    let pt = decode_compressed(pk_bytes)
+                        .into_option()
+                        .ok_or(MusigError::InvalidPublicKey(i))?;
+                    let a_i = key_agg_coeff_internal(&keys_hash, &second_key, pk_bytes);
+                    if a_i == Scalar::ONE {
+                        acc += ProjectivePoint::from(pt);
+                    } else {
+                        acc += mul_ct(&ProjectivePoint::from(pt), &a_i);
+                    }
+                }
+
+                let q = acc.to_affine();
+                if bool::from(q.is_identity()) {
+                    return Err(MusigError::InfiniteAggregateKey);
+                }
+
+                Ok(Self {
+                    q,
+                    gacc: Scalar::ONE,
+                    tacc: Scalar::ZERO,
+                    keys_hash,
+                    second_key,
+                })
+            }
+
+            /// Apply an additive plain (`is_xonly == false`, e.g. BIP-32 unhardened derivation) or
+            /// x-only (`is_xonly == true`, e.g. Taproot script-tree commitment) tweak (`BIP-327`
+            /// `ApplyTweak`).
+            ///
+            /// # Errors
+            /// Returns [`MusigError::InvalidTweak`] if `tweak >= n` or if tweaking produces `IDENTITY`.
+            pub fn apply_tweak(
+                &self,
+                tweak: &[u8; $field_len],
+                is_xonly: bool,
+            ) -> Result<Self, MusigError> {
+                let t_fb: FieldBytes = (*tweak).into();
+                let t = Scalar::from_repr(t_fb)
+                    .into_option()
+                    .ok_or(MusigError::InvalidTweak)?;
+
+                let negate_q = is_xonly && bool::from(self.q.y_is_odd());
+                let g = if negate_q { -Scalar::ONE } else { Scalar::ONE };
+                let q_oriented = if negate_q { -self.q } else { self.q };
+
+                let q_next = (ProjectivePoint::from(q_oriented) + mul_base_ct(&t)).to_affine();
+                if bool::from(q_next.is_identity()) {
+                    return Err(MusigError::InvalidTweak);
+                }
+
+                Ok(Self {
+                    q: q_next,
+                    gacc: g * self.gacc,
+                    tacc: t + g * self.tacc,
+                    keys_hash: self.keys_hash,
+                    second_key: self.second_key,
+                })
+            }
+
+            /// Return the final x-only [`VerifyingKey`] corresponding to `Q` (with implicit even `y`).
+            #[must_use]
+            pub fn xonly_pubkey(&self) -> VerifyingKey {
+                VerifyingKey::from_affine(self.q)
+                    .expect("KeyAggContext invariant guarantees finite Q")
+            }
+
+            /// Borrow the untweaked-parity aggregate [`AffinePoint`] `Q` (may have odd or even `y`).
+            #[inline]
+            #[must_use]
+            pub const fn aggregated_point(&self) -> &AffinePoint {
+                &self.q
+            }
+
+            /// Compute participant `pk`'s aggregation coefficient `a_i`, verifying `pk` is in `pubkeys`.
+            ///
+            /// # Errors
+            /// Returns [`MusigError::SignerNotInPubkeys`] if `pk` is not in `pubkeys`.
+            pub fn key_agg_coeff(
+                &self,
+                pk: &[u8; $compressed_len],
+                pubkeys: &[[u8; $compressed_len]],
+            ) -> Result<Scalar, MusigError> {
+                if !pubkeys.iter().any(|cand| bool::from(cand.ct_eq(pk))) {
+                    return Err(MusigError::SignerNotInPubkeys);
+                }
+                Ok(key_agg_coeff_internal(
+                    &self.keys_hash,
+                    &self.second_key,
+                    pk,
+                ))
+            }
+        }
+
+        /// Single-use secret MuSig2 nonce pair `(k_1, k_2, pk)`.
+        ///
+        /// **Intentionally neither `Copy` nor `Clone`:** [`Session::sign`] consumes `SecNonce` by
+        /// value and [`Drop`] wipes `(k_1, k_2)` via [`Zeroize`], preventing catastrophic nonce reuse
+        /// at compile time.
+        pub struct SecNonce {
+            k1: NonZeroScalar,
+            k2: NonZeroScalar,
+            pk: [u8; $compressed_len],
+        }
+
+        impl fmt::Debug for SecNonce {
+            fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+                f.debug_struct("SecNonce")
+                    .field("pk", &&self.pk[..])
+                    .finish_non_exhaustive()
+            }
+        }
+
+        impl Drop for SecNonce {
+            fn drop(&mut self) {
+                self.k1.zeroize();
+                self.k2.zeroize();
+            }
+        }
+
+        impl ZeroizeOnDrop for SecNonce {}
+
+        /// Validated two-point individual public nonce `R_{i,1} || R_{i,2}` (`98` or `130` bytes).
+        ///
+        /// Both `R_{i,1}` and `R_{i,2}` are guaranteed finite on-curve points (`[0u8; PLAIN_PK_SIZE]`
+        /// infinity encoding is rejected for individual `PubNonce`s per BIP-327).
+        #[derive(Copy, Clone, Debug, Eq, PartialEq)]
+        pub struct PubNonce {
+            bytes: [u8; $pubnonce_len],
+            r1: AffinePoint,
+            r2: AffinePoint,
+        }
+
+        impl PubNonce {
+            /// Parse and validate a `2 * PLAIN_PK_SIZE`-byte individual public nonce.
+            ///
+            /// # Errors
+            /// Returns [`MusigError::InvalidNonce`] if either point is infinity or off-curve.
+            pub fn from_bytes(bytes: &[u8; $pubnonce_len]) -> Result<Self, MusigError> {
+                let mut b1 = [0u8; $compressed_len];
+                let mut b2 = [0u8; $compressed_len];
+                b1.copy_from_slice(&bytes[..$compressed_len]);
+                b2.copy_from_slice(&bytes[$compressed_len..]);
+
+                let r1 = decode_compressed(&b1)
+                    .into_option()
+                    .ok_or(MusigError::InvalidNonce)?;
+                let r2 = decode_compressed(&b2)
+                    .into_option()
+                    .ok_or(MusigError::InvalidNonce)?;
+
+                Ok(Self {
+                    bytes: *bytes,
+                    r1,
+                    r2,
+                })
+            }
+
+            /// Serialize as `cbytes(R_1) || cbytes(R_2)`.
+            #[inline]
+            #[must_use]
+            pub const fn to_bytes(&self) -> [u8; $pubnonce_len] {
+                self.bytes
+            }
+        }
+
+        /// Validated aggregate public nonce `cbytes_ext(R_1) || cbytes_ext(R_2)` (`98` or `130` bytes).
+        ///
+        /// Unlike [`PubNonce`], `AggNonce` permits the all-zero `[0u8; PLAIN_PK_SIZE]` point-at-infinity
+        /// encoding on `R_1` or `R_2` in accordance with BIP-327 `cbytes_ext` / `cpoint_ext`.
+        #[derive(Copy, Clone, Debug, Eq, PartialEq)]
+        pub struct AggNonce {
+            bytes: [u8; $pubnonce_len],
+            r1: AffinePoint,
+            r2: AffinePoint,
+        }
+
+        impl AggNonce {
+            /// Parse an aggregate nonce (`cpoint_ext(bytes[..L]) || cpoint_ext(bytes[L..])`).
+            ///
+            /// # Errors
+            /// Returns [`MusigError::InvalidNonce`] if either half is neither all-zero nor a valid
+            /// compressed SEC 1 point.
+            pub fn from_bytes(bytes: &[u8; $pubnonce_len]) -> Result<Self, MusigError> {
+                let mut b1 = [0u8; $compressed_len];
+                let mut b2 = [0u8; $compressed_len];
+                b1.copy_from_slice(&bytes[..$compressed_len]);
+                b2.copy_from_slice(&bytes[$compressed_len..]);
+
+                let r1 = decode_cpoint_ext(&b1)?;
+                let r2 = decode_cpoint_ext(&b2)?;
+                Ok(Self {
+                    bytes: *bytes,
+                    r1,
+                    r2,
+                })
+            }
+
+            /// Serialize as `cbytes_ext(R_1) || cbytes_ext(R_2)`.
+            #[inline]
+            #[must_use]
+            pub const fn to_bytes(&self) -> [u8; $pubnonce_len] {
+                self.bytes
+            }
+        }
+
+        fn encode_cbytes_ext(pt: &AffinePoint) -> [u8; $compressed_len] {
+            if bool::from(pt.is_identity()) {
+                [0u8; $compressed_len]
+            } else {
+                encode_compressed(pt)
+                    .into_option()
+                    .expect("non-identity AffinePoint compresses")
+            }
+        }
+
+        fn decode_cpoint_ext(bytes: &[u8; $compressed_len]) -> Result<AffinePoint, MusigError> {
+            if bytes == &[0u8; $compressed_len] {
+                return Ok(AffinePoint::IDENTITY);
+            }
+            decode_compressed(bytes)
+                .into_option()
+                .ok_or(MusigError::InvalidNonce)
+        }
+
+        #[allow(clippy::too_many_arguments)]
+        fn nonce_hash(
+            rand: &[u8; $field_len],
+            pk: &[u8; $compressed_len],
+            aggpk: Option<&[u8; $field_len]>,
+            msg: Option<&[u8]>,
+            extra_in: Option<&[u8]>,
+            index_byte: u8,
+        ) -> Scalar {
+            let mut h = tagged_hash_new(NONCE_TAG_DRAFT.as_bytes());
+            h.update(rand);
+            h.update(&[$compressed_len]);
+            h.update(pk);
+            if let Some(apk) = aggpk {
+                h.update(&[$field_len]);
+                h.update(apk);
+            } else {
+                h.update(&[0u8]);
+            }
+            if let Some(m) = msg {
+                h.update(&[0x01]);
+                h.update(&(m.len() as u64).to_be_bytes());
+                h.update(m);
+            } else {
+                h.update(&[0x00]);
+            }
+            let extra = extra_in.unwrap_or(&[]);
+            #[allow(clippy::cast_possible_truncation)]
+            let extra_len = (extra.len() as u32).to_be_bytes();
+            h.update(&extra_len);
+            h.update(extra);
+            h.update(&[index_byte]);
+
+            let digest: FieldBytes = h.finalize();
+            <Scalar as Reduce<FieldBytes>>::reduce(&digest)
+        }
+
+        /// Generate a MuSig2 `(SecNonce, PubNonce)` pair from explicit `session_rand` and optional
+        /// hedging inputs (`secret_key`, `aggpk`, `msg`, `extra_in`) following `BIP-327` `NonceGen`.
+        ///
+        /// **Security Warning:** `session_rand` MUST be freshly sampled uniform random bytes
+        /// (`[u8; FIELD_LEN]`) that are never reused across two `nonce_gen` calls! Prefer
+        /// [`nonce_gen_with_rng`] whenever a `TryCryptoRng` is available.
+        ///
+        /// # Errors
+        /// Returns [`MusigError`] if `pk` is invalid or if `k_1 == 0` / `k_2 == 0`.
+        pub fn nonce_gen_internal(
+            session_rand: &[u8; $field_len],
+            secret_key: Option<&[u8; $field_len]>,
+            pk: &[u8; $compressed_len],
+            aggpk: Option<&[u8; $field_len]>,
+            msg: Option<&[u8]>,
+            extra_in: Option<&[u8]>,
+        ) -> Result<(SecNonce, PubNonce), MusigError> {
+            // Validate `pk` up front so `SecNonce` binds a valid finite compressed key.
+            let _ = decode_compressed(pk)
+                .into_option()
+                .ok_or(MusigError::InvalidPublicKey(0))?;
+
+            let mut rand_masked = *session_rand;
+            if let Some(sk) = secret_key {
+                let mut h_aux = tagged_hash_new(AUX_TAG_DRAFT.as_bytes());
+                h_aux.update(session_rand);
+                let mask = h_aux.finalize();
+                for i in 0..$field_len {
+                    rand_masked[i] = sk[i] ^ mask[i];
+                }
+            }
+
+            let s1 = nonce_hash(&rand_masked, pk, aggpk, msg, extra_in, 0);
+            let s2 = nonce_hash(&rand_masked, pk, aggpk, msg, extra_in, 1);
+            rand_masked.zeroize();
+
+            let k1 = NonZeroScalar::new(s1)
+                .into_option()
+                .ok_or(MusigError::ZeroNonce)?;
+            let k2 = NonZeroScalar::new(s2)
+                .into_option()
+                .ok_or(MusigError::ZeroNonce)?;
+
+            let r1 = mul_base_ct(&k1).to_affine();
+            let r2 = mul_base_ct(&k2).to_affine();
+            let b1 = encode_compressed(&r1)
+                .into_option()
+                .ok_or(MusigError::ZeroNonce)?;
+            let b2 = encode_compressed(&r2)
+                .into_option()
+                .ok_or(MusigError::ZeroNonce)?;
+
+            let mut pub_bytes = [0u8; $pubnonce_len];
+            pub_bytes[..$compressed_len].copy_from_slice(&b1);
+            pub_bytes[$compressed_len..].copy_from_slice(&b2);
+
+            Ok((
+                SecNonce { k1, k2, pk: *pk },
+                PubNonce {
+                    bytes: pub_bytes,
+                    r1,
+                    r2,
+                },
+            ))
+        }
+
+        /// Generate a fresh `(SecNonce, PubNonce)` pair using a [`TryCryptoRng`] (`BIP-327` `NonceGen`).
+        ///
+        /// # Errors
+        /// Returns [`MusigError`] if `rng` fails or `pk` is invalid.
+        pub fn nonce_gen_with_rng<R: TryCryptoRng + ?Sized>(
+            rng: &mut R,
+            secret_key: Option<&[u8; $field_len]>,
+            pk: &[u8; $compressed_len],
+            aggpk: Option<&[u8; $field_len]>,
+            msg: Option<&[u8]>,
+            extra_in: Option<&[u8]>,
+        ) -> Result<(SecNonce, PubNonce), MusigError> {
+            let mut session_rand = [0u8; $field_len];
+            rng.try_fill_bytes(&mut session_rand)
+                .map_err(|_| MusigError::RngFailure)?;
+            let res = nonce_gen_internal(&session_rand, secret_key, pk, aggpk, msg, extra_in);
+            session_rand.zeroize();
+            res
+        }
+
+        /// Aggregate participant [`PubNonce`]s into an [`AggNonce`] (`BIP-327` `NonceAgg`).
+        ///
+        /// # Errors
+        /// Returns [`MusigError::EmptyInputs`] if `pubnonces` is empty.
+        pub fn nonce_agg(pubnonces: &[PubNonce]) -> Result<AggNonce, MusigError> {
+            if pubnonces.is_empty() {
+                return Err(MusigError::EmptyInputs);
+            }
+            let mut acc1 = ProjectivePoint::IDENTITY;
+            let mut acc2 = ProjectivePoint::IDENTITY;
+            for pn in pubnonces {
+                acc1 += ProjectivePoint::from(pn.r1);
+                acc2 += ProjectivePoint::from(pn.r2);
+            }
+            let r1 = acc1.to_affine();
+            let r2 = acc2.to_affine();
+            let mut bytes = [0u8; $pubnonce_len];
+            bytes[..$compressed_len].copy_from_slice(&encode_cbytes_ext(&r1));
+            bytes[$compressed_len..].copy_from_slice(&encode_cbytes_ext(&r2));
+            Ok(AggNonce { bytes, r1, r2 })
+        }
+
+        /// Precomputed MuSig2 signing/verification session (`(Q, gacc, tacc, b, R, e)`).
+        #[derive(Copy, Clone, Debug)]
+        pub struct Session {
+            keyagg: KeyAggContext,
+            q_xbytes: [u8; $field_len],
+            b: Scalar,
+            r: AffinePoint,
+            r_xbytes: [u8; $field_len],
+            r_has_even_y: bool,
+            e: Scalar,
+        }
+
+        impl Session {
+            /// Initialize a MuSig2 signing/verification session from `(keyagg, aggnonce, msg)`.
+            #[must_use]
+            pub fn new(keyagg: KeyAggContext, aggnonce: &AggNonce, msg: &[u8]) -> Self {
+                let q_xbytes = keyagg.xonly_pubkey().to_bytes();
+
+                let mut hb = tagged_hash_new(NONCECOEF_TAG_DRAFT.as_bytes());
+                hb.update(&aggnonce.bytes);
+                hb.update(&q_xbytes);
+                hb.update(msg);
+                let b_digest: FieldBytes = hb.finalize();
+                let b = <Scalar as Reduce<FieldBytes>>::reduce(&b_digest);
+
+                let r_sum =
+                    lincomb_two_affine_vartime_jac(&Scalar::ONE, &aggnonce.r1, &b, &aggnonce.r2)
+                        .to_projective()
+                        .to_affine();
+
+                // BIP-327 fallback: if `R_1 + b * R_2 == O`, substitute `R = G`.
+                let r = if bool::from(r_sum.is_identity()) {
+                    AffinePoint::GENERATOR
+                } else {
+                    r_sum
+                };
+                let r_xbytes = encode_xonly(&r)
+                    .into_option()
+                    .expect("effective session nonce R is finite");
+                let r_has_even_y = !bool::from(r.y_is_odd());
+
+                // Challenge uses upstream `CHALLENGE_TAG` (`"secp{384,512}k1/challenge"`) so final
+                // aggregate signatures are valid standard Finney Schnorr signatures!
+                let mut he = tagged_hash_new(CHALLENGE_TAG.as_bytes());
+                he.update(&r_xbytes);
+                he.update(&q_xbytes);
+                he.update(msg);
+                let e_digest: FieldBytes = he.finalize();
+                let e = <Scalar as Reduce<FieldBytes>>::reduce(&e_digest);
+
+                Self {
+                    keyagg,
+                    q_xbytes,
+                    b,
+                    r,
+                    r_xbytes,
+                    r_has_even_y,
+                    e,
+                }
+            }
+
+            /// Produce a `FIELD_LEN`-byte partial signature, consuming and zeroizing `secnonce`
+            /// (`BIP-327` `Sign`), and self-verifying the partial signature before returning.
+            ///
+            /// # Errors
+            /// Returns [`MusigError`] if `secret_key` is invalid, does not match `secnonce`'s
+            /// bound public key, is absent from `pubkeys`, or fails self-verification.
+            pub fn sign(
+                &self,
+                secnonce: SecNonce,
+                secret_key: &[u8; $field_len],
+                pubkeys: &[[u8; $compressed_len]],
+            ) -> Result<[u8; $field_len], MusigError> {
+                let sk_fb: FieldBytes = (*secret_key).into();
+                let d_raw = NonZeroScalar::from_repr(sk_fb)
+                    .into_option()
+                    .ok_or(MusigError::InvalidSecretKey)?;
+
+                let p_pt = mul_base_ct(&d_raw).to_affine();
+                let pk_bytes = encode_compressed(&p_pt)
+                    .into_option()
+                    .ok_or(MusigError::InvalidSecretKey)?;
+                if !bool::from(pk_bytes.ct_eq(&secnonce.pk)) {
+                    return Err(MusigError::InvalidSecretKey);
+                }
+
+                let a = self.keyagg.key_agg_coeff(&pk_bytes, pubkeys)?;
+
+                let r_odd_choice = subtle::Choice::from(u8::from(!self.r_has_even_y));
+                let mut k1 = Scalar::conditional_select(
+                    secnonce.k1.as_ref(),
+                    &-(*secnonce.k1),
+                    r_odd_choice,
+                );
+                let mut k2 = Scalar::conditional_select(
+                    secnonce.k2.as_ref(),
+                    &-(*secnonce.k2),
+                    r_odd_choice,
+                );
+
+                let q_odd_choice = self.keyagg.q.y_is_odd();
+                let g = Scalar::conditional_select(&Scalar::ONE, &-Scalar::ONE, q_odd_choice);
+                let mut d_eff = g * self.keyagg.gacc * (*d_raw);
+
+                let s = k1 + self.b * k2 + self.e * a * d_eff;
+                k1.zeroize();
+                k2.zeroize();
+                d_eff.zeroize();
+
+                let mut psig = [0u8; $field_len];
+                psig.copy_from_slice(s.to_repr().as_slice());
+
+                // Self-verify partial signature before returning (BIP-327 fault countermeasure).
+                let r1 = mul_base_ct(&secnonce.k1).to_affine();
+                let r2 = mul_base_ct(&secnonce.k2).to_affine();
+                let b1 = encode_compressed(&r1)
+                    .into_option()
+                    .ok_or(MusigError::ZeroNonce)?;
+                let b2 = encode_compressed(&r2)
+                    .into_option()
+                    .ok_or(MusigError::ZeroNonce)?;
+                let mut pub_bytes = [0u8; $pubnonce_len];
+                pub_bytes[..$compressed_len].copy_from_slice(&b1);
+                pub_bytes[$compressed_len..].copy_from_slice(&b2);
+                let own_pubnonce = PubNonce {
+                    bytes: pub_bytes,
+                    r1,
+                    r2,
+                };
+                drop(secnonce);
+
+                if !self.partial_sig_verify(&psig, &own_pubnonce, &pk_bytes, pubkeys) {
+                    return Err(MusigError::InvalidPartialSignature(0));
+                }
+
+                Ok(psig)
+            }
+
+            /// Verify a participant's partial signature (`BIP-327` `PartialSigVerify`).
+            #[must_use]
+            pub fn partial_sig_verify(
+                &self,
+                partial_sig: &[u8; $field_len],
+                pubnonce: &PubNonce,
+                signer_pk: &[u8; $compressed_len],
+                pubkeys: &[[u8; $compressed_len]],
+            ) -> bool {
+                let s_fb: FieldBytes = (*partial_sig).into();
+                let Some(s) = Scalar::from_repr(s_fb).into_option() else {
+                    return false;
+                };
+                let Some(p_pt) = decode_compressed(signer_pk).into_option() else {
+                    return false;
+                };
+                let Ok(a) = self.keyagg.key_agg_coeff(signer_pk, pubkeys) else {
+                    return false;
+                };
+
+                let mut re_s = lincomb_two_affine_vartime_jac(
+                    &Scalar::ONE,
+                    &pubnonce.r1,
+                    &self.b,
+                    &pubnonce.r2,
+                )
+                .to_projective()
+                .to_affine();
+                if !self.r_has_even_y {
+                    re_s = -re_s;
+                }
+
+                let g = if bool::from(self.keyagg.q.y_is_odd()) {
+                    -Scalar::ONE
+                } else {
+                    Scalar::ONE
+                };
+                let weight_p = self.e * a * g * self.keyagg.gacc;
+
+                // Check `s * G == Re_s + weight_p * P` <=> `weight_p * P + (-s) * G + Re_s == O`.
+                let diff = super::double_mul_affine_vartime(&weight_p, &p_pt, &(-s))
+                    + ProjectivePoint::from(re_s);
+                bool::from(diff.to_affine().is_identity())
+            }
+
+            /// Aggregate verified partial signatures into a final [`Signature`] (`BIP-327`
+            /// `PartialSigAgg`) that verifies under [`VerifyingKey::verify`] (and upstream Go
+            /// `roasbeef/finneycurves` `PublicKey.Verify`).
+            ///
+            /// # Errors
+            /// Returns [`MusigError`] if `partial_sigs` is empty or any partial signature scalar
+            /// is `>= n`.
+            pub fn partial_sig_agg(
+                &self,
+                partial_sigs: &[[u8; $field_len]],
+            ) -> Result<Signature, MusigError> {
+                if partial_sigs.is_empty() {
+                    return Err(MusigError::EmptyInputs);
+                }
+                let mut s = Scalar::ZERO;
+                for (i, psig) in partial_sigs.iter().enumerate() {
+                    let fb: FieldBytes = (*psig).into();
+                    let s_i = Scalar::from_repr(fb)
+                        .into_option()
+                        .ok_or(MusigError::InvalidPartialSignature(i))?;
+                    s += s_i;
+                }
+                let g = if bool::from(self.keyagg.q.y_is_odd()) {
+                    -Scalar::ONE
+                } else {
+                    Scalar::ONE
+                };
+                s += self.e * g * self.keyagg.tacc;
+
+                let r_fe = super::FieldElement::from_bytes(&self.r.x())
+                    .into_option()
+                    .expect("effective session nonce R has canonical x");
+                let _ = (&self.q_xbytes, &self.r_xbytes);
+                Ok(Signature::from_parts(r_fe, s))
+            }
+        }
+
+        /// Stateless single-round deterministic signer (`BIP-327` `DeterministicSign`) for the
+        /// final participant who already holds `agg_other_nonce` (the [`AggNonce`] of all *other*
+        /// signers).
+        ///
+        /// # Errors
+        /// Returns [`MusigError`] if `secret_key` is invalid, not in `pubkeys`, or derived nonces
+        /// are zero.
+        pub fn deterministic_sign(
+            secret_key: &[u8; $field_len],
+            agg_other_nonce: &AggNonce,
+            keyagg: KeyAggContext,
+            pubkeys: &[[u8; $compressed_len]],
+            msg: &[u8],
+            aux_rand: Option<&[u8; $field_len]>,
+        ) -> Result<(PubNonce, [u8; $field_len]), MusigError> {
+            let sk_fb: FieldBytes = (*secret_key).into();
+            let d_raw = NonZeroScalar::from_repr(sk_fb)
+                .into_option()
+                .ok_or(MusigError::InvalidSecretKey)?;
+            let p_pt = mul_base_ct(&d_raw).to_affine();
+            let pk_bytes = encode_compressed(&p_pt)
+                .into_option()
+                .ok_or(MusigError::InvalidSecretKey)?;
+
+            let mut sk_masked = *secret_key;
+            if let Some(rand) = aux_rand {
+                let mut h_aux = tagged_hash_new(AUX_TAG_DRAFT.as_bytes());
+                h_aux.update(rand);
+                let mask = h_aux.finalize();
+                for i in 0..$field_len {
+                    sk_masked[i] ^= mask[i];
+                }
+            }
+
+            let aggpk_bytes = keyagg.xonly_pubkey().to_bytes();
+            let derive_k =
+                |idx: u8, sk_m: &[u8; $field_len]| -> Result<NonZeroScalar, MusigError> {
+                    let mut h = tagged_hash_new(DET_NONCE_TAG_DRAFT.as_bytes());
+                    h.update(sk_m);
+                    h.update(&agg_other_nonce.bytes);
+                    h.update(&aggpk_bytes);
+                    h.update(&(msg.len() as u64).to_be_bytes());
+                    h.update(msg);
+                    h.update(&[idx]);
+                    let d: FieldBytes = h.finalize();
+                    let sc = <Scalar as Reduce<FieldBytes>>::reduce(&d);
+                    NonZeroScalar::new(sc)
+                        .into_option()
+                        .ok_or(MusigError::ZeroNonce)
+                };
+
+            let k1 = derive_k(0, &sk_masked)?;
+            let k2 = derive_k(1, &sk_masked)?;
+            sk_masked.zeroize();
+
+            let r1 = mul_base_ct(&k1).to_affine();
+            let r2 = mul_base_ct(&k2).to_affine();
+            let b1 = encode_compressed(&r1)
+                .into_option()
+                .ok_or(MusigError::ZeroNonce)?;
+            let b2 = encode_compressed(&r2)
+                .into_option()
+                .ok_or(MusigError::ZeroNonce)?;
+            let mut pub_bytes = [0u8; $pubnonce_len];
+            pub_bytes[..$compressed_len].copy_from_slice(&b1);
+            pub_bytes[$compressed_len..].copy_from_slice(&b2);
+
+            let pubnonce = PubNonce {
+                bytes: pub_bytes,
+                r1,
+                r2,
+            };
+            let secnonce = SecNonce {
+                k1,
+                k2,
+                pk: pk_bytes,
+            };
+
+            let full_r1 =
+                (ProjectivePoint::from(r1) + ProjectivePoint::from(agg_other_nonce.r1)).to_affine();
+            let full_r2 =
+                (ProjectivePoint::from(r2) + ProjectivePoint::from(agg_other_nonce.r2)).to_affine();
+            let mut aggnonce_bytes = [0u8; $pubnonce_len];
+            aggnonce_bytes[..$compressed_len].copy_from_slice(&encode_cbytes_ext(&full_r1));
+            aggnonce_bytes[$compressed_len..].copy_from_slice(&encode_cbytes_ext(&full_r2));
+            let aggnonce = AggNonce {
+                bytes: aggnonce_bytes,
+                r1: full_r1,
+                r2: full_r2,
+            };
+
+            let session = Session::new(keyagg, &aggnonce, msg);
+            let psig = session.sign(secnonce, secret_key, pubkeys)?;
+            Ok((pubnonce, psig))
+        }
+    };
+}
+
+pub(crate) use impl_musig2;

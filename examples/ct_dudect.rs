@@ -24,6 +24,7 @@ use finneycurves::{
     elliptic_curve::{
         ff::{Field, PrimeField},
         ops::Reduce,
+        point::AffineCoordinates,
     },
     finney384, finney512,
 };
@@ -371,6 +372,111 @@ fn main() {
     }
     let pt512 = finney512::mul_base_ct(&sc512_rand[0]);
 
+    // Precompute protocol-level constant-time pools (Schnorr parity/signing, ECDH, ElligatorSwift)
+    let mut sk384_even_y = [[0u8; 48]; POOL_LEN];
+    let mut sk384_odd_y = [[0u8; 48]; POOL_LEN];
+    let mut even384_n = 0usize;
+    let mut odd384_n = 0usize;
+    while even384_n < POOL_LEN || odd384_n < POOL_LEN {
+        let mut raw = [0u8; 48];
+        setup_rng.fill_bytes(&mut raw);
+        let sc = <finney384::Scalar as Reduce<finney384::FieldBytes>>::reduce(&raw.into());
+        if bool::from(sc.is_zero()) {
+            continue;
+        }
+        let pt = finney384::mul_base_ct(&sc).to_affine();
+        let mut b = [0u8; 48];
+        b.copy_from_slice(sc.to_repr().as_slice());
+        if bool::from(pt.y_is_odd()) {
+            if odd384_n < POOL_LEN {
+                sk384_odd_y[odd384_n] = b;
+                odd384_n += 1;
+            }
+        } else if even384_n < POOL_LEN {
+            sk384_even_y[even384_n] = b;
+            even384_n += 1;
+        }
+    }
+
+    let mut sk512_even_y = [[0u8; 64]; POOL_LEN];
+    let mut sk512_odd_y = [[0u8; 64]; POOL_LEN];
+    let mut even512_n = 0usize;
+    let mut odd512_n = 0usize;
+    while even512_n < POOL_LEN || odd512_n < POOL_LEN {
+        let mut raw = [0u8; 64];
+        setup_rng.fill_bytes(&mut raw);
+        let sc = <finney512::Scalar as Reduce<finney512::FieldBytes>>::reduce(&raw.into());
+        if bool::from(sc.is_zero()) {
+            continue;
+        }
+        let pt = finney512::mul_base_ct(&sc).to_affine();
+        let mut b = [0u8; 64];
+        b.copy_from_slice(sc.to_repr().as_slice());
+        if bool::from(pt.y_is_odd()) {
+            if odd512_n < POOL_LEN {
+                sk512_odd_y[odd512_n] = b;
+                odd512_n += 1;
+            }
+        } else if even512_n < POOL_LEN {
+            sk512_even_y[even512_n] = b;
+            even512_n += 1;
+        }
+    }
+
+    let nz384_one = finney384::NonZeroScalar::new(finney384::Scalar::ONE).unwrap();
+    let nz512_one = finney512::NonZeroScalar::new(finney512::Scalar::ONE).unwrap();
+    let mut nz384_small = [nz384_one; POOL_LEN];
+    let mut nz384_rand = [nz384_one; POOL_LEN];
+    let mut nz512_small = [nz512_one; POOL_LEN];
+    let mut nz512_rand = [nz512_one; POOL_LEN];
+    let mut ell384_case0 = [finney384::ellswift::EllSwiftPubKey::from_bytes([0u8; 96]); POOL_LEN];
+    let mut ell384_case2 = [finney384::ellswift::EllSwiftPubKey::from_bytes([0u8; 96]); POOL_LEN];
+    let gx384 = finney384::GENERATOR_X;
+    let mut c0_idx = 0usize;
+    let mut c2_idx = 0usize;
+    while c0_idx < POOL_LEN || c2_idx < POOL_LEN {
+        let mut raw = [0u8; 48];
+        setup_rng.fill_bytes(&mut raw);
+        let u = finney384::FieldElement::reduce_bytes(&raw);
+        if c0_idx < POOL_LEN
+            && let Some(t) = finney384::ellswift::xswiftec_inv(&gx384, &u, 0)
+        {
+            let mut buf = [0u8; 96];
+            buf[..48].copy_from_slice(u.to_bytes().as_slice());
+            buf[48..].copy_from_slice(t.to_bytes().as_slice());
+            ell384_case0[c0_idx] = finney384::ellswift::EllSwiftPubKey::from_bytes(buf);
+            c0_idx += 1;
+        }
+        if c2_idx < POOL_LEN
+            && let Some(t) = finney384::ellswift::xswiftec_inv(&gx384, &u, 2)
+        {
+            let mut buf = [0u8; 96];
+            buf[..48].copy_from_slice(u.to_bytes().as_slice());
+            buf[48..].copy_from_slice(t.to_bytes().as_slice());
+            ell384_case2[c2_idx] = finney384::ellswift::EllSwiftPubKey::from_bytes(buf);
+            c2_idx += 1;
+        }
+    }
+    for i in 0..POOL_LEN {
+        nz384_small[i] = finney384::NonZeroScalar::new(sc384_small[i]).unwrap();
+        nz384_rand[i] = finney384::NonZeroScalar::new(if bool::from(sc384_rand[i].is_zero()) {
+            finney384::Scalar::ONE
+        } else {
+            sc384_rand[i]
+        })
+        .unwrap();
+        nz512_small[i] = finney512::NonZeroScalar::new(sc512_small[i]).unwrap();
+        nz512_rand[i] = finney512::NonZeroScalar::new(if bool::from(sc512_rand[i].is_zero()) {
+            finney512::Scalar::ONE
+        } else {
+            sc512_rand[i]
+        })
+        .unwrap();
+    }
+    let pt384_aff = pt384.to_affine();
+    let aux384_fixed = [0x3cu8; 48];
+    let aux512_fixed = [0x3cu8; 64];
+
     // -------------------------------------------------------------------------
     // 1. Positive controls (variable-time functions MUST leak!)
     // -------------------------------------------------------------------------
@@ -675,6 +781,73 @@ fn main() {
             &sc512_rand,
             |k| {
                 black_box(finney512::mul_ct(black_box(&pt512), &k));
+            },
+        ),
+        // Protocol constant-time checks (Schnorr keygen/sign, ECDH, ElligatorSwift decode)
+        run_dudect_pool(
+            "finney384::schnorr::keygen (even vs odd y)",
+            ec_trials,
+            401,
+            &sk384_even_y,
+            &sk384_odd_y,
+            |skb| {
+                let _ = black_box(finney384::schnorr::SigningKey::from_bytes(&skb));
+            },
+        ),
+        run_dudect_pool(
+            "finney384::schnorr::sign (small vs rand sk)",
+            ec_trials,
+            402,
+            &nz384_small,
+            &nz384_rand,
+            |nz| {
+                let sk = finney384::schnorr::SigningKey::from(nz);
+                let _ = black_box(
+                    sk.sign_with_aux(black_box(b"dudect schnorr msg"), black_box(&aux384_fixed)),
+                );
+            },
+        ),
+        run_dudect_pool(
+            "finney384::ecdh::diffie_hellman (small vs rand)",
+            ec_trials,
+            403,
+            &nz384_small,
+            &nz384_rand,
+            |nz| {
+                black_box(finney384::ecdh::diffie_hellman(&nz, black_box(&pt384_aff)));
+            },
+        ),
+        run_dudect_pool(
+            "finney384::ellswift::decode (case0 vs case2)",
+            ec_trials,
+            404,
+            &ell384_case0,
+            &ell384_case2,
+            |ell| {
+                black_box(ell.decode_xonly());
+            },
+        ),
+        run_dudect_pool(
+            "finney512::schnorr::keygen (even vs odd y)",
+            ec_trials,
+            405,
+            &sk512_even_y,
+            &sk512_odd_y,
+            |skb| {
+                let _ = black_box(finney512::schnorr::SigningKey::from_bytes(&skb));
+            },
+        ),
+        run_dudect_pool(
+            "finney512::schnorr::sign (small vs rand sk)",
+            ec_trials,
+            406,
+            &nz512_small,
+            &nz512_rand,
+            |nz| {
+                let sk = finney512::schnorr::SigningKey::from(nz);
+                let _ = black_box(
+                    sk.sign_with_aux(black_box(b"dudect schnorr msg"), black_box(&aux512_fixed)),
+                );
             },
         ),
     ];

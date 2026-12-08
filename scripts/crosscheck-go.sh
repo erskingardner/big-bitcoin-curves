@@ -14,8 +14,10 @@ UPSTREAM_REV="${FINNEYCURVES_GO_REV:-41a059df945280752bc9578a394bfcdfa5e3d534}"
 
 VEC384="${ROOT_DIR}/vectors/finney384_v1.json"
 VEC512="${ROOT_DIR}/vectors/finney512_v1.json"
+PROTO384="${ROOT_DIR}/vectors/finney384_protocols_v1.json"
+PROTO512="${ROOT_DIR}/vectors/finney512_protocols_v1.json"
 
-if [[ ! -f "${VEC384}" || ! -f "${VEC512}" ]]; then
+if [[ ! -f "${VEC384}" || ! -f "${VEC512}" || ! -f "${PROTO384}" || ! -f "${PROTO512}" ]]; then
     echo "ERROR: vector files missing; run 'cargo run --release --example gen_vectors' first." >&2
     exit 1
 fi
@@ -28,9 +30,11 @@ package main
 
 import (
 	"bytes"
+	"crypto/sha512"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"math/big"
 	"os"
 
 	k384 "github.com/roasbeef/finneycurves"
@@ -700,9 +704,503 @@ func check512(path string) {
 	fmt.Printf("OK [Finney-512 / secp512k1]: all %d vector records matched roasbeef/finneycurves bit-for-bit.\n", checks)
 }
 
+type ProtocolVectorFile struct {
+	Schema              string `json:"schema"`
+	DomainTagsAndStatus struct {
+		EllswiftMinus3Sqrt   string `json:"ellswift_minus_3_sqrt"`
+		EllswiftXdhTagDraft  string `json:"ellswift_xdh_tag_draft"`
+	} `json:"domain_tags_and_status"`
+	SchnorrSignVerify []struct {
+		Label   string  `json:"label"`
+		Sk      string  `json:"sk"`
+		XonlyPk string  `json:"xonly_pk"`
+		Msg     string  `json:"msg"`
+		Aux     *string `json:"aux"`
+		Sig     string  `json:"sig"`
+	} `json:"schnorr_sign_verify"`
+	SchnorrVerifyOnly []struct {
+		Label   string `json:"label"`
+		XonlyPk string `json:"xonly_pk"`
+		Msg     string `json:"msg"`
+		Sig     string `json:"sig"`
+		Valid   bool   `json:"valid"`
+	} `json:"schnorr_verify_only"`
+	XonlyTweak []struct {
+		Label          string `json:"label"`
+		BaseXonlyPk    string `json:"base_xonly_pk"`
+		Tweak          string `json:"tweak"`
+		TweakedXonlyPk string `json:"tweaked_xonly_pk"`
+		YWasOdd        bool   `json:"y_was_odd"`
+		Msg            string `json:"msg"`
+		TweakedSig     string `json:"tweaked_sig"`
+	} `json:"xonly_tweak"`
+	Ecdh []struct {
+		Label             string `json:"label"`
+		AliceSk           string `json:"alice_sk"`
+		BobPkCompressed   string `json:"bob_pk_compressed"`
+		SharedX           string `json:"shared_x"`
+		SharedY           string `json:"shared_y"`
+		KdfShaCompressed  string `json:"kdf_sha_compressed"`
+	} `json:"ecdh"`
+	EllswiftDecode []struct {
+		Label    string `json:"label"`
+		Ellswift string `json:"ellswift"`
+		XonlyPk  string `json:"xonly_pk"`
+	} `json:"ellswift_decode"`
+	EllswiftXdh []struct {
+		Label                  string `json:"label"`
+		AliceSk                string `json:"alice_sk"`
+		AliceEllswift          string `json:"alice_ellswift"`
+		AliceXonlyPk           string `json:"alice_xonly_pk"`
+		BobSk                  string `json:"bob_sk"`
+		BobEllswift            string `json:"bob_ellswift"`
+		BobXonlyPk             string `json:"bob_xonly_pk"`
+		SharedXRaw             string `json:"shared_x_raw"`
+		Bip324XdhSharedSecret  string `json:"bip324_xdh_shared_secret"`
+	} `json:"ellswift_xdh"`
+	Musig2 []struct {
+		Label      string `json:"label"`
+		AggXonlyPk string `json:"agg_xonly_pk"`
+		Msg        string `json:"msg"`
+		AggSig     string `json:"agg_sig"`
+	} `json:"musig2"`
+}
+
+func mustHexBytes(s string) []byte {
+	b, err := hex.DecodeString(s)
+	if err != nil {
+		panic(fmt.Sprintf("bad hex %q: %v", s, err))
+	}
+	return b
+}
+
+func mustHex96(s string) [96]byte {
+	b := mustHexBytes(s)
+	if len(b) != 96 {
+		panic(fmt.Sprintf("expected 96B hex, got %d", len(b)))
+	}
+	var out [96]byte
+	copy(out[:], b)
+	return out
+}
+
+func mustHex128(s string) [128]byte {
+	b := mustHexBytes(s)
+	if len(b) != 128 {
+		panic(fmt.Sprintf("expected 128B hex, got %d", len(b)))
+	}
+	var out [128]byte
+	copy(out[:], b)
+	return out
+}
+
+func xswiftecBig(raw, pBytes []byte, c0Hex string, width int) string {
+	p, ok := new(big.Int).SetString(string(pBytes), 16)
+	if !ok {
+		panic("bad modulus hex")
+	}
+	c0, ok := new(big.Int).SetString(c0Hex, 16)
+	if !ok {
+		panic("bad c0 hex")
+	}
+	// Verify c0^2 == -3 mod p
+	c0Sq := new(big.Int).Mul(c0, c0)
+	c0Sq.Mod(c0Sq, p)
+	if c0Sq.Cmp(new(big.Int).Sub(p, big.NewInt(3))) != 0 {
+		panic("MINUS_3_SQRT^2 != -3 mod p")
+	}
+
+	u := new(big.Int).Mod(new(big.Int).SetBytes(raw[:width]), p)
+	t := new(big.Int).Mod(new(big.Int).SetBytes(raw[width:]), p)
+	if u.Sign() == 0 {
+		u.SetInt64(1)
+	}
+	if t.Sign() == 0 {
+		t.SetInt64(1)
+	}
+	b := big.NewInt(7)
+	u3b := new(big.Int).Exp(u, big.NewInt(3), p)
+	u3b.Add(u3b, b).Mod(u3b, p)
+	t2 := new(big.Int).Mul(t, t)
+	t2.Mod(t2, p)
+	if new(big.Int).Mod(new(big.Int).Add(u3b, t2), p).Sign() == 0 {
+		t.Lsh(t, 1).Mod(t, p)
+		t2.Mul(t, t).Mod(t2, p)
+	}
+	twoTInv := new(big.Int).ModInverse(new(big.Int).Mod(new(big.Int).Lsh(t, 1), p), p)
+	X := new(big.Int).Sub(u3b, t2)
+	X.Mul(X, twoTInv).Mod(X, p)
+
+	c0uInv := new(big.Int).ModInverse(new(big.Int).Mod(new(big.Int).Mul(c0, u), p), p)
+	Y := new(big.Int).Add(X, t)
+	Y.Mul(Y, c0uInv).Mod(Y, p)
+
+	yInv := new(big.Int).ModInverse(Y, p)
+	inv2 := new(big.Int).Rsh(new(big.Int).Add(p, big.NewInt(1)), 1)
+
+	x1 := new(big.Int).Mul(Y, Y)
+	x1.Lsh(x1, 2).Add(x1, u).Mod(x1, p)
+
+	xy := new(big.Int).Mod(new(big.Int).Mul(X, yInv), p)
+	negXY := new(big.Int).Mod(new(big.Int).Neg(xy), p)
+	x2 := new(big.Int).Mod(new(big.Int).Mul(new(big.Int).Sub(negXY, u), inv2), p)
+	x3 := new(big.Int).Mod(new(big.Int).Mul(new(big.Int).Sub(xy, u), inv2), p)
+
+	exp := new(big.Int).Rsh(new(big.Int).Sub(p, big.NewInt(1)), 1)
+	for _, cand := range []*big.Int{x1, x2, x3} {
+		rhs := new(big.Int).Exp(cand, big.NewInt(3), p)
+		rhs.Add(rhs, b).Mod(rhs, p)
+		if rhs.Sign() == 0 || new(big.Int).Exp(rhs, exp, p).Cmp(big.NewInt(1)) == 0 {
+			out := make([]byte, width)
+			cb := cand.Bytes()
+			copy(out[width-len(cb):], cb)
+			return hex.EncodeToString(out)
+		}
+	}
+	panic("XSwiftEC failed")
+}
+
+func checkProto384(path string) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		panic(err)
+	}
+	var pf ProtocolVectorFile
+	if err := json.Unmarshal(raw, &pf); err != nil {
+		panic(err)
+	}
+	assertEq("proto384/schema", pf.Schema, "finneycurves-protocols-v1")
+	pHex := []byte("fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff29506ff")
+
+	checks := 0
+
+	for _, tc := range pf.SchnorrSignVerify {
+		skb := mustHex48(tc.Sk)
+		priv, err := k384.NewPrivateKey(&skb)
+		if err != nil {
+			panic(fmt.Sprintf("proto384/schnorr/%s NewPrivateKey: %v", tc.Label, err))
+		}
+		pkb := priv.PublicKey().Bytes()
+		assertEq("proto384/schnorr_pk/"+tc.Label, hex.EncodeToString(pkb[:]), tc.XonlyPk)
+
+		msg := mustHexBytes(tc.Msg)
+		var sig [96]byte
+		if tc.Aux == nil {
+			sig = priv.Sign(msg, nil)
+		} else {
+			aux := mustHex48(*tc.Aux)
+			sig = priv.Sign(msg, &aux)
+		}
+		assertEq("proto384/schnorr_sig/"+tc.Label, hex.EncodeToString(sig[:]), tc.Sig)
+		if !priv.PublicKey().Verify(msg, &sig) {
+			panic("proto384/schnorr_verify_self/" + tc.Label)
+		}
+		checks++
+	}
+
+	for _, tc := range pf.SchnorrVerifyOnly {
+		pkb := mustHex48(tc.XonlyPk)
+		msg := mustHexBytes(tc.Msg)
+		sig := mustHex96(tc.Sig)
+		pk, err := k384.ParsePublicKey(&pkb)
+		got := err == nil && pk.Verify(msg, &sig)
+		if got != tc.Valid {
+			panic(fmt.Sprintf("proto384/schnorr_vo/%s: got %v want %v", tc.Label, got, tc.Valid))
+		}
+		checks++
+	}
+
+	for _, tc := range pf.XonlyTweak {
+		basePkb := mustHex48(tc.BaseXonlyPk)
+		tb := mustHex48(tc.Tweak)
+		var fx k384.FieldVal
+		fx.SetBytes(&basePkb)
+		var basePt k384.AffinePoint
+		if !basePt.LiftX(&fx, false) {
+			panic("proto384/tweak LiftX failed")
+		}
+		var tSc k384.Scalar
+		tSc.SetBytes(&tb)
+		tG := k384.ScalarBaseMult(&tSc)
+		var sumJac k384.JacobianPoint
+		sumJac.AddAffine(&tG, &basePt)
+		sumAff := sumJac.Affine()
+		if sumAff.Y.IsOdd() != tc.YWasOdd {
+			panic("proto384/tweak parity mismatch: " + tc.Label)
+		}
+		sx := sumAff.X.Bytes()
+		assertEq("proto384/tweak_pk/"+tc.Label, hex.EncodeToString(sx[:]), tc.TweakedXonlyPk)
+
+		twPk, err := k384.ParsePublicKey(&sx)
+		if err != nil {
+			panic(err)
+		}
+		sig := mustHex96(tc.TweakedSig)
+		if !twPk.Verify(mustHexBytes(tc.Msg), &sig) {
+			panic("proto384/tweak_sig verify failed: " + tc.Label)
+		}
+		checks++
+	}
+
+	for _, tc := range pf.Ecdh {
+		ask := mustHex48(tc.AliceSk)
+		bcomp := mustHex49(tc.BobPkCompressed)
+		var sc k384.Scalar
+		sc.SetBytes(&ask)
+		var bx k384.FieldVal
+		var bxb [48]byte
+		copy(bxb[:], bcomp[1:])
+		bx.SetBytes(&bxb)
+		var bpt k384.AffinePoint
+		if !bpt.LiftX(&bx, bcomp[0] == 0x03) {
+			panic("proto384/ecdh LiftX failed")
+		}
+		shared := toAff384(k384.ScalarMult(&sc, &bpt))
+		sx, sy := shared.X.Bytes(), shared.Y.Bytes()
+		assertEq("proto384/ecdh_x/"+tc.Label, hex.EncodeToString(sx[:]), tc.SharedX)
+		assertEq("proto384/ecdh_y/"+tc.Label, hex.EncodeToString(sy[:]), tc.SharedY)
+
+		var comp [49]byte
+		if shared.Y.IsOdd() {
+			comp[0] = 0x03
+		} else {
+			comp[0] = 0x02
+		}
+		copy(comp[1:], sx[:])
+		kdf := sha512.Sum384(comp[:])
+		assertEq("proto384/ecdh_kdf/"+tc.Label, hex.EncodeToString(kdf[:]), tc.KdfShaCompressed)
+		checks++
+	}
+
+	for _, tc := range pf.EllswiftDecode {
+		raw := mustHexBytes(tc.Ellswift)
+		gotX := xswiftecBig(raw, pHex, pf.DomainTagsAndStatus.EllswiftMinus3Sqrt, 48)
+		assertEq("proto384/ellswift_decode/"+tc.Label, gotX, tc.XonlyPk)
+		pkb := mustHex48(gotX)
+		if _, err := k384.ParsePublicKey(&pkb); err != nil {
+			panic("proto384/ellswift_decode produced off-curve x: " + tc.Label)
+		}
+		checks++
+	}
+
+	for _, tc := range pf.EllswiftXdh {
+		aEll := mustHexBytes(tc.AliceEllswift)
+		bEll := mustHexBytes(tc.BobEllswift)
+		assertEq("proto384/ell_ax/"+tc.Label, xswiftecBig(aEll, pHex, pf.DomainTagsAndStatus.EllswiftMinus3Sqrt, 48), tc.AliceXonlyPk)
+		assertEq("proto384/ell_bx/"+tc.Label, xswiftecBig(bEll, pHex, pf.DomainTagsAndStatus.EllswiftMinus3Sqrt, 48), tc.BobXonlyPk)
+
+		ask := mustHex48(tc.AliceSk)
+		var sc k384.Scalar
+		sc.SetBytes(&ask)
+		bxb := mustHex48(tc.BobXonlyPk)
+		var fx k384.FieldVal
+		fx.SetBytes(&bxb)
+		var bpt k384.AffinePoint
+		bpt.LiftX(&fx, false)
+		shared := toAff384(k384.ScalarMult(&sc, &bpt))
+		sx := shared.X.Bytes()
+		assertEq("proto384/ell_rawx/"+tc.Label, hex.EncodeToString(sx[:]), tc.SharedXRaw)
+
+		th := sha512.Sum384([]byte(pf.DomainTagsAndStatus.EllswiftXdhTagDraft))
+		h := sha512.New384()
+		h.Write(th[:])
+		h.Write(th[:])
+		h.Write(aEll)
+		h.Write(bEll)
+		h.Write(sx[:])
+		assertEq("proto384/ell_xdh/"+tc.Label, hex.EncodeToString(h.Sum(nil)), tc.Bip324XdhSharedSecret)
+		checks++
+	}
+
+	for _, tc := range pf.Musig2 {
+		pkb := mustHex48(tc.AggXonlyPk)
+		pk, err := k384.ParsePublicKey(&pkb)
+		if err != nil {
+			panic("proto384/musig2 ParsePublicKey failed: " + tc.Label)
+		}
+		sig := mustHex96(tc.AggSig)
+		if !pk.Verify(mustHexBytes(tc.Msg), &sig) {
+			panic("proto384/musig2 Go PublicKey.Verify rejected aggregate sig: " + tc.Label)
+		}
+		checks++
+	}
+
+	fmt.Printf("OK [Finney-384 Protocols]: all %d protocol records (Schnorr, Tweaking, ECDH, ElligatorSwift, MuSig2) verified in Go.\n", checks)
+}
+
+func checkProto512(path string) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		panic(err)
+	}
+	var pf ProtocolVectorFile
+	if err := json.Unmarshal(raw, &pf); err != nil {
+		panic(err)
+	}
+	assertEq("proto512/schema", pf.Schema, "finneycurves-protocols-v1")
+	pHex := []byte("ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed44cbc3")
+
+	checks := 0
+
+	for _, tc := range pf.SchnorrSignVerify {
+		skb := mustHex64(tc.Sk)
+		priv, err := k512.NewPrivateKey(&skb)
+		if err != nil {
+			panic(fmt.Sprintf("proto512/schnorr/%s NewPrivateKey: %v", tc.Label, err))
+		}
+		pkb := priv.PublicKey().Bytes()
+		assertEq("proto512/schnorr_pk/"+tc.Label, hex.EncodeToString(pkb[:]), tc.XonlyPk)
+
+		msg := mustHexBytes(tc.Msg)
+		var sig [128]byte
+		if tc.Aux == nil {
+			sig = priv.Sign(msg, nil)
+		} else {
+			aux := mustHex64(*tc.Aux)
+			sig = priv.Sign(msg, &aux)
+		}
+		assertEq("proto512/schnorr_sig/"+tc.Label, hex.EncodeToString(sig[:]), tc.Sig)
+		if !priv.PublicKey().Verify(msg, &sig) {
+			panic("proto512/schnorr_verify_self/" + tc.Label)
+		}
+		checks++
+	}
+
+	for _, tc := range pf.SchnorrVerifyOnly {
+		pkb := mustHex64(tc.XonlyPk)
+		msg := mustHexBytes(tc.Msg)
+		sig := mustHex128(tc.Sig)
+		pk, err := k512.ParsePublicKey(&pkb)
+		got := err == nil && pk.Verify(msg, &sig)
+		if got != tc.Valid {
+			panic(fmt.Sprintf("proto512/schnorr_vo/%s: got %v want %v", tc.Label, got, tc.Valid))
+		}
+		checks++
+	}
+
+	for _, tc := range pf.XonlyTweak {
+		basePkb := mustHex64(tc.BaseXonlyPk)
+		tb := mustHex64(tc.Tweak)
+		var fx k512.FieldVal
+		fx.SetBytes(&basePkb)
+		var basePt k512.AffinePoint
+		if !basePt.LiftX(&fx, false) {
+			panic("proto512/tweak LiftX failed")
+		}
+		var tSc k512.Scalar
+		tSc.SetBytes(&tb)
+		tG := k512.ScalarBaseMult(&tSc)
+		var sumJac k512.JacobianPoint
+		sumJac.AddAffine(&tG, &basePt)
+		sumAff := sumJac.Affine()
+		if sumAff.Y.IsOdd() != tc.YWasOdd {
+			panic("proto512/tweak parity mismatch: " + tc.Label)
+		}
+		sx := sumAff.X.Bytes()
+		assertEq("proto512/tweak_pk/"+tc.Label, hex.EncodeToString(sx[:]), tc.TweakedXonlyPk)
+
+		twPk, err := k512.ParsePublicKey(&sx)
+		if err != nil {
+			panic(err)
+		}
+		sig := mustHex128(tc.TweakedSig)
+		if !twPk.Verify(mustHexBytes(tc.Msg), &sig) {
+			panic("proto512/tweak_sig verify failed: " + tc.Label)
+		}
+		checks++
+	}
+
+	for _, tc := range pf.Ecdh {
+		ask := mustHex64(tc.AliceSk)
+		bcomp := mustHex65(tc.BobPkCompressed)
+		var sc k512.Scalar
+		sc.SetBytes(&ask)
+		var bx k512.FieldVal
+		var bxb [64]byte
+		copy(bxb[:], bcomp[1:])
+		bx.SetBytes(&bxb)
+		var bpt k512.AffinePoint
+		if !bpt.LiftX(&bx, bcomp[0] == 0x03) {
+			panic("proto512/ecdh LiftX failed")
+		}
+		shared := toAff512(k512.ScalarMult(&sc, &bpt))
+		sx, sy := shared.X.Bytes(), shared.Y.Bytes()
+		assertEq("proto512/ecdh_x/"+tc.Label, hex.EncodeToString(sx[:]), tc.SharedX)
+		assertEq("proto512/ecdh_y/"+tc.Label, hex.EncodeToString(sy[:]), tc.SharedY)
+
+		var comp [65]byte
+		if shared.Y.IsOdd() {
+			comp[0] = 0x03
+		} else {
+			comp[0] = 0x02
+		}
+		copy(comp[1:], sx[:])
+		kdf := sha512.Sum512(comp[:])
+		assertEq("proto512/ecdh_kdf/"+tc.Label, hex.EncodeToString(kdf[:]), tc.KdfShaCompressed)
+		checks++
+	}
+
+	for _, tc := range pf.EllswiftDecode {
+		raw := mustHexBytes(tc.Ellswift)
+		gotX := xswiftecBig(raw, pHex, pf.DomainTagsAndStatus.EllswiftMinus3Sqrt, 64)
+		assertEq("proto512/ellswift_decode/"+tc.Label, gotX, tc.XonlyPk)
+		pkb := mustHex64(gotX)
+		if _, err := k512.ParsePublicKey(&pkb); err != nil {
+			panic("proto512/ellswift_decode produced off-curve x: " + tc.Label)
+		}
+		checks++
+	}
+
+	for _, tc := range pf.EllswiftXdh {
+		aEll := mustHexBytes(tc.AliceEllswift)
+		bEll := mustHexBytes(tc.BobEllswift)
+		assertEq("proto512/ell_ax/"+tc.Label, xswiftecBig(aEll, pHex, pf.DomainTagsAndStatus.EllswiftMinus3Sqrt, 64), tc.AliceXonlyPk)
+		assertEq("proto512/ell_bx/"+tc.Label, xswiftecBig(bEll, pHex, pf.DomainTagsAndStatus.EllswiftMinus3Sqrt, 64), tc.BobXonlyPk)
+
+		ask := mustHex64(tc.AliceSk)
+		var sc k512.Scalar
+		sc.SetBytes(&ask)
+		bxb := mustHex64(tc.BobXonlyPk)
+		var fx k512.FieldVal
+		fx.SetBytes(&bxb)
+		var bpt k512.AffinePoint
+		bpt.LiftX(&fx, false)
+		shared := toAff512(k512.ScalarMult(&sc, &bpt))
+		sx := shared.X.Bytes()
+		assertEq("proto512/ell_rawx/"+tc.Label, hex.EncodeToString(sx[:]), tc.SharedXRaw)
+
+		th := sha512.Sum512([]byte(pf.DomainTagsAndStatus.EllswiftXdhTagDraft))
+		h := sha512.New()
+		h.Write(th[:])
+		h.Write(th[:])
+		h.Write(aEll)
+		h.Write(bEll)
+		h.Write(sx[:])
+		assertEq("proto512/ell_xdh/"+tc.Label, hex.EncodeToString(h.Sum(nil)), tc.Bip324XdhSharedSecret)
+		checks++
+	}
+
+	for _, tc := range pf.Musig2 {
+		pkb := mustHex64(tc.AggXonlyPk)
+		pk, err := k512.ParsePublicKey(&pkb)
+		if err != nil {
+			panic("proto512/musig2 ParsePublicKey failed: " + tc.Label)
+		}
+		sig := mustHex128(tc.AggSig)
+		if !pk.Verify(mustHexBytes(tc.Msg), &sig) {
+			panic("proto512/musig2 Go PublicKey.Verify rejected aggregate sig: " + tc.Label)
+		}
+		checks++
+	}
+
+	fmt.Printf("OK [Finney-512 Protocols]: all %d protocol records (Schnorr, Tweaking, ECDH, ElligatorSwift, MuSig2) verified in Go.\n", checks)
+}
+
 func main() {
 	check384(os.Args[1])
 	check512(os.Args[2])
+	checkProto384(os.Args[3])
+	checkProto512(os.Args[4])
 }
 EOF
 
@@ -711,5 +1209,5 @@ echo "Running Go cross-check against github.com/roasbeef/finneycurves@${UPSTREAM
     cd "${TMP_DIR}"
     go mod init finneycurves_crosscheck >/dev/null 2>&1
     go get "github.com/roasbeef/finneycurves@${UPSTREAM_REV}" >/dev/null
-    go run main.go "${VEC384}" "${VEC512}"
+    go run main.go "${VEC384}" "${VEC512}" "${PROTO384}" "${PROTO512}"
 )

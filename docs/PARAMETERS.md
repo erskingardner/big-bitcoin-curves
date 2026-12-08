@@ -87,5 +87,5 @@ Although both projects use the working name `secp384k1` for a 384-bit `j = 0` GL
 |---|---|---|
 | **Field prime `p`** | `2^384 - 225,114,369` (`c` = 28 bits) | `2^384 - 25,454,517` (`c` = 25 bits, `< 2^26`) |
 | **Curve equation** | `y^2 = x^3 + 7` (`b = 7` pinned to match Bitcoin) | `y^2 = x^3 + 10` (smallest `b >= 1` hitting all rules at minimal `c`) |
-| **Frobenius trace & GLV `G1`** | `0 < t < sqrt(p)` (`b2` = 193 bits, so `G1` is 385 bits at `2^576` and 384 bits at `2^575`) | Enforced `t > floor(sqrt(p)) + 2` so both `G1` (383 bits) and `G2` (384 bits) fit in 384 bits at `2^576` |
+| **Frobenius trace & GLV `G1`** | `t ≈ 1.85 · sqrt(p)` with conjugate `λ` (`b2` = 193 bits, so `G1` is 385 bits at `2^576` and 384 bits at `2^575`) | Enforced `t > floor(sqrt(p)) + 2` + smaller-multiplier `λ` so both `G1` (383 bits) and `G2` (384 bits) fit in 384 bits at `2^576` |
 | **Generator `G`** | Minimal `Gx = 1`, principal root `Gy = 8^((p+1)/4) mod p` (**odd** `Gy`) | Hashed NUMS `Gx = SHA-384("secp384k1 generator:2")`, normalized to **even** `Gy` |

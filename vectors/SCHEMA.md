@@ -1,9 +1,15 @@
-# Cross-Implementation Test-Vector Schema (`finneycurves-vectors-v1`)
+# Cross-Implementation Test-Vector Schemas (`finneycurves-vectors-v1` & `finneycurves-protocols-v1`)
 
 This directory contains language-neutral, deterministic JSON test vectors for cross-checking independent implementations of **Finney-384 (`secp384k1`)** and **Finney-512 (`secp512k1` candidate)** without sharing source code:
 
-- [`finney384_v1.json`](finney384_v1.json) — 384-bit curve (`p = 2^384 − 225,114,369`, 48-byte field/scalar width)
-- [`finney512_v1.json`](finney512_v1.json) — 512-bit candidate (`p = 2^512 − 314,258,493`, 64-byte field/scalar width)
+- **Core arithmetic, group law & encodings (`finneycurves-vectors-v1` — 340 records):**
+  - [`finney384_v1.json`](finney384_v1.json) — 179 records (`p = 2^384 − 225,114,369`, 48-byte field/scalar width)
+  - [`finney512_v1.json`](finney512_v1.json) — 161 records (`p = 2^512 − 314,258,493`, 64-byte field/scalar width)
+- **Protocols: Schnorr, Taproot x-only tweaking, ECDH, ElligatorSwift & MuSig2 (`finneycurves-protocols-v1` — 88 records):**
+  - [`finney384_protocols_v1.json`](finney384_protocols_v1.json) — 44 records (`SHA-384`, 48-byte keys, 96-byte sigs/ellswift, 98-byte nonces)
+  - [`finney512_protocols_v1.json`](finney512_protocols_v1.json) — 44 records (`SHA-512`, 64-byte keys, 128-byte sigs/ellswift, 130-byte nonces)
+
+See [`docs/PROTOCOL_SPECS.md`](../docs/PROTOCOL_SPECS.md) for the complete table distinguishing **upstream-verified (`roasbeef/finneycurves`)** rules from **`draft-finneycurves-rs`** domain-separation tags that a Go implementation must match.
 
 ## Generation & Cross-Check Commands
 
@@ -97,3 +103,55 @@ Cross-checks fixed-base `k · G`, variable-base `a · P` (`P = p_scalar · G`), 
 - `p_scalar`, `a`, `b`
 - `a_p_infinity` (`bool`), `a_p_x` (`string | null`), `a_p_y` (`string | null`)
 - `lincomb_infinity` (`bool`), `lincomb_x` (`string | null`), `lincomb_y` (`string | null`)
+
+---
+
+## Protocol Schema (`finneycurves-protocols-v1`)
+
+`finney384_protocols_v1.json` (`L = 48`, `SHA-384`) and `finney512_protocols_v1.json` (`L = 64`, `SHA-512`) contain **44 records each** (88 total), paired with a self-describing `domain_tags_and_status` header and per-record `status` markers (`"upstream-verified"`, `"pure-algebraic-bip324"`, or `"draft-finneycurves-rs"` — see [`docs/PROTOCOL_SPECS.md`](../docs/PROTOCOL_SPECS.md)):
+
+```json
+{
+  "schema": "finneycurves-protocols-v1",
+  "curve": "Finney-384",
+  "systematic_name": "secp384k1",
+  "hash_function": "SHA-384",
+  "field_bytes": 48,
+  "domain_tags_and_status": { ... },
+  "schnorr_sign_verify": [ ... ],
+  "schnorr_verify_only": [ ... ],
+  "xonly_tweak": [ ... ],
+  "ecdh": [ ... ],
+  "ellswift_decode": [ ... ],
+  "ellswift_xdh": [ ... ],
+  "musig2": [ ... ]
+}
+```
+
+### 1. `schnorr_sign_verify` (16 records per curve — `upstream-verified`)
+Deterministic (`aux: null`, zero-aux XOR mask) and hedged (`aux: "<2L hex>"`) BIP-340-style signing and verification across `sk = 1` (odd `Gy` negation on Finney-384), `sk = 2`, `sk = n − 1`, `sk = λ`, GLV rounding-cliff keys, and pseudo-random keys over empty, 1-byte, `L`-byte, `128`-byte (SHA-384/512 block boundary), and `257`-byte messages:
+- `label`, `status` (`"upstream-verified"`), `sk`, `xonly_pk`, `msg`, `aux` (`string | null`), `sig` (`4L`-char hex)
+
+### 2. `schnorr_verify_only` (9 records per curve — `upstream-verified`)
+Positive and negative verification vectors (modeled after BIP-340 vectors 5–14), including `r == p`, `s == n`, `pk == p`, `pk` on the quadratic twist, negated nonce point with **odd** `R_y`, bit-flipped `r`, bit-flipped `s`, and wrong message:
+- `label`, `status` (`"upstream-verified"`), `xonly_pk`, `msg`, `sig`, `valid` (`bool`)
+
+### 3. `xonly_tweak` (4 records per curve — `upstream-verified`)
+Taproot x-only key tweaking (`Q = lift_x_even(base_xonly_pk) + tweak · G`), verifying tweaked parity `y_was_odd` and signing with the tweaked key (verified live by Go `PublicKey.Verify`):
+- `label`, `status`, `base_sk`, `base_xonly_pk`, `tweak`, `tweaked_xonly_pk`, `y_was_odd` (`bool`), `msg`, `tweaked_sig`
+
+### 4. `ecdh` (4 records per curve — `point_status: "upstream-verified"`, `kdf_status: "draft-finneycurves-rs"`)
+Symmetric Diffie-Hellman key exchange verifying both the raw shared curve point `(shared_x, shared_y)` against Go `ScalarMult` and the draft compressed-point hash `SHA-384`/`SHA-512(encode_compressed(S))`:
+- `label`, `point_status`, `kdf_status`, `alice_sk`, `alice_pk_compressed`, `bob_sk`, `bob_pk_compressed`, `shared_x`, `shared_y`, `kdf_sha_compressed`
+
+### 5. `ellswift_decode` (5 records per curve — `pure-algebraic-bip324`)
+Tag-free BIP-324 `XSwiftEC(u, t)` decoding vectors covering `(0, 0)`, all-`0xff` non-canonical reduction `mod p`, `(p, p + 1)` reduction equivalence to `(0, 1)`, the degenerate `u³ + t² + 7 == 0 (mod p)` doubling branch, and pseudo-random `(u, t)` inputs:
+- `label`, `status` (`"pure-algebraic-bip324"`), `ellswift` (`4L`-char hex), `xonly_pk` (`2L`-char hex)
+
+### 6. `ellswift_xdh` (3 records per curve — `raw_x_status: "upstream-verified"`, `tags_status: "draft-finneycurves-rs"`)
+End-to-end BIP-324 v2 transport handshake vectors testing deterministic `create_from_secret_with_aux` (`CREATE_TAG_DRAFT`), `XSwiftEC` round-tripping, raw x-only ECDH (`shared_x_raw`, verified against Go `ScalarMult`), and directional `bip324_ecdh_xonly` (`XDH_TAG_DRAFT`):
+- `label`, `raw_x_status`, `tags_status`, `alice_sk`, `alice_aux`, `alice_ellswift`, `alice_xonly_pk`, `bob_sk`, `bob_aux`, `bob_ellswift`, `bob_xonly_pk`, `shared_x_raw`, `bip324_xdh_shared_secret`
+
+### 7. `musig2` (3 records per curve — `final_sig_status: "upstream-verified"`, `internal_tags_status: "draft-finneycurves-rs"`)
+BIP-327 multi-signature sessions covering 2-of-2 untweaked signing, 3-of-3 chained plain + x-only tweaked signing, and 2-of-2 stateless `deterministic_sign` for the final signer — with every final `agg_sig` verified directly by Go's unmodified `PublicKey.Verify`:
+- `label`, `final_sig_status`, `internal_tags_status`, `pubkeys_sorted` (`string[]`), `plain_tweak` (`string | null`), `xonly_tweak` (`string | null`), `agg_xonly_pk`, `aggnonce`, `msg`, `partial_sigs` (`string[]`), `agg_sig`

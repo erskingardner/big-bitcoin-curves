@@ -36,8 +36,16 @@
 #![allow(long_running_const_eval)]
 
 mod curve_ops;
+#[cfg(feature = "ecdh")]
+mod ecdh_ops;
+#[cfg(feature = "ellswift")]
+mod ellswift_ops;
 #[cfg(any(finneycurves_backend = "fiat", test))]
 pub(crate) mod fiat;
+#[cfg(feature = "musig2")]
+mod musig2_ops;
+#[cfg(feature = "schnorr")]
+mod schnorr_ops;
 
 pub mod finney384;
 pub mod finney512;
@@ -45,4 +53,8 @@ pub mod finney512;
 pub use elliptic_curve;
 pub use ff;
 pub use group;
+#[cfg(any(feature = "ecdh", feature = "schnorr", feature = "ellswift"))]
+pub use sha2;
+#[cfg(feature = "schnorr")]
+pub use signature;
 pub use subtle;

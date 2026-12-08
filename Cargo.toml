@@ -14,6 +14,14 @@ publish = false
 name = "curves"
 harness = false
 
+[features]
+default = ["schnorr", "ecdh", "ellswift", "musig2"]
+alloc = ["elliptic-curve/alloc", "primeorder/alloc", "signature?/alloc"]
+ecdh = ["dep:sha2"]
+schnorr = ["dep:sha2", "dep:signature"]
+ellswift = ["dep:sha2"]
+musig2 = ["schnorr"]
+
 [dependencies]
 crypto-bigint = { version = "0.7.12", default-features = false }
 elliptic-curve = { version = "0.14.3", default-features = false, features = ["arithmetic", "sec1"] }
@@ -22,6 +30,8 @@ group = { version = "0.14.0", default-features = false }
 primefield = { version = "0.14.0", default-features = false }
 primeorder = { version = "0.14.0", default-features = false }
 rand_core = { version = "0.10.1", default-features = false }
+sha2 = { version = "0.11.0", default-features = false, optional = true }
+signature = { version = "3.0.0", default-features = false, features = ["rand_core"], optional = true }
 subtle = { version = "2.6.1", default-features = false }
 zeroize = { version = "1.9.2", default-features = false }
 

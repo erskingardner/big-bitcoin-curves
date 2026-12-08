@@ -3,6 +3,13 @@
 mod exhaustive;
 mod field_scalar;
 mod parameters;
+#[cfg(all(
+    feature = "schnorr",
+    feature = "ecdh",
+    feature = "ellswift",
+    feature = "musig2"
+))]
+mod protocols;
 mod ref_math;
 mod scalar_mul_encoding;
 mod vectors;

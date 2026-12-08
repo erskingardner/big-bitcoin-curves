@@ -32,13 +32,21 @@ criteria = "safe-to-deploy"
 version = "1.0.0"
 criteria = "safe-to-deploy"
 
+[[exemptions.base64ct]]
+version = "1.8.3"
+criteria = "safe-to-deploy"
+
 [[exemptions.bitflags]]
 version = "2.13.2"
 criteria = "safe-to-run"
 
+[[exemptions.block-buffer]]
+version = "0.12.2"
+criteria = "safe-to-deploy"
+
 [[exemptions.cfg-if]]
 version = "1.0.5"
-criteria = "safe-to-run"
+criteria = "safe-to-deploy"
 
 [[exemptions.clap]]
 version = "4.6.10"
@@ -104,6 +112,10 @@ criteria = "safe-to-deploy"
 version = "0.8.3"
 criteria = "safe-to-deploy"
 
+[[exemptions.digest]]
+version = "0.11.3"
+criteria = "safe-to-deploy"
+
 [[exemptions.either]]
 version = "1.19.0"
 criteria = "safe-to-run"
@@ -150,7 +162,7 @@ criteria = "safe-to-run"
 
 [[exemptions.libc]]
 version = "0.2.191"
-criteria = "safe-to-run"
+criteria = "safe-to-deploy"
 
 [[exemptions.linux-raw-sys]]
 version = "0.12.1"
@@ -171,6 +183,10 @@ criteria = "safe-to-run"
 [[exemptions.pin-project-lite]]
 version = "0.2.19"
 criteria = "safe-to-run"
+
+[[exemptions.pkcs8]]
+version = "0.11.0"
+criteria = "safe-to-deploy"
 
 [[exemptions.plotters]]
 version = "0.3.7"
@@ -194,7 +210,7 @@ criteria = "safe-to-deploy"
 
 [[exemptions.proc-macro2]]
 version = "1.0.107"
-criteria = "safe-to-run"
+criteria = "safe-to-deploy"
 
 [[exemptions.proptest]]
 version = "1.11.0"
@@ -250,23 +266,39 @@ criteria = "safe-to-deploy"
 
 [[exemptions.serde]]
 version = "1.0.229"
-criteria = "safe-to-run"
+criteria = "safe-to-deploy"
 
 [[exemptions.serde_core]]
 version = "1.0.229"
-criteria = "safe-to-run"
+criteria = "safe-to-deploy"
 
 [[exemptions.serde_derive]]
 version = "1.0.229"
-criteria = "safe-to-run"
+criteria = "safe-to-deploy"
 
 [[exemptions.serde_json]]
 version = "1.0.157"
 criteria = "safe-to-run"
 
+[[exemptions.serdect]]
+version = "0.4.3"
+criteria = "safe-to-deploy"
+
+[[exemptions.sha2]]
+version = "0.11.3"
+criteria = "safe-to-deploy"
+
+[[exemptions.signature]]
+version = "3.0.0"
+criteria = "safe-to-deploy"
+
 [[exemptions.slab]]
 version = "0.4.12"
 criteria = "safe-to-run"
+
+[[exemptions.spki]]
+version = "0.8.1"
+criteria = "safe-to-deploy"
 
 [[exemptions.syn]]
 version = "2.0.119"
@@ -274,7 +306,7 @@ criteria = "safe-to-run"
 
 [[exemptions.syn]]
 version = "3.0.10"
-criteria = "safe-to-run"
+criteria = "safe-to-deploy"
 
 [[exemptions.typenum]]
 version = "1.20.1"
@@ -282,7 +314,7 @@ criteria = "safe-to-deploy"
 
 [[exemptions.unicode-ident]]
 version = "1.0.27"
-criteria = "safe-to-run"
+criteria = "safe-to-deploy"
 
 [[exemptions.walkdir]]
 version = "2.5.1"
