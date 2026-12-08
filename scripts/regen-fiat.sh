@@ -1,0 +1,161 @@
+#!/usr/bin/env bash
+# Regenerate (or check with --check) all committed fiat-crypto Rust modules.
+#
+# Provenance: mit-plv/fiat-crypto v0.1.6 (commit 9d0682462646bf645cba7409fa45794dee0418aa).
+# Backend: word-by-word-montgomery (64-bit limb width) for all four prime moduli
+# (Finney-384 F_p and F_n; Finney-512 F_p and F_n), compatible with
+# `primefield::fiat_monty_field_arithmetic!`.
+#
+# Set FIAT_CRYPTO=/path/to/fiat_crypto to override binary discovery; otherwise
+# this script caches and SHA-256-verifies the official v0.1.6 release binary.
+
+set -euo pipefail
+
+REPO_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+FIAT_VERSION="v0.1.6"
+
+MODE="regen"
+if [[ "${1:-}" == "--check" ]]; then
+    MODE="check"
+elif [[ $# -gt 0 ]]; then
+    echo "Usage: $0 [--check]" >&2
+    exit 2
+fi
+
+sha256_file() {
+    if command -v sha256sum >/dev/null 2>&1; then
+        sha256sum "$1" | awk '{print $1}'
+    else
+        shasum -a 256 "$1" | awk '{print $1}'
+    fi
+}
+
+resolve_fiat_binary() {
+    if [[ -n "${FIAT_CRYPTO:-}" ]]; then
+        if [[ ! -x "$FIAT_CRYPTO" ]]; then
+            echo "error: FIAT_CRYPTO='$FIAT_CRYPTO' is not executable" >&2
+            exit 1
+        fi
+        printf '%s\n' "$FIAT_CRYPTO"
+        return
+    fi
+
+    if command -v fiat_crypto >/dev/null 2>&1; then
+        command -v fiat_crypto
+        return
+    fi
+
+    local os arch asset expected_sha
+    os="$(uname -s)"
+    arch="$(uname -m)"
+    case "${os}_${arch}" in
+        Darwin_arm64)
+            asset="Fiat-Cryptography_${FIAT_VERSION}_macOS_arm64"
+            expected_sha="a7fc34984f6a82c05227abb2efe622f8c49d6ea95c1d94b7d1daf23034efa6d7"
+            ;;
+        Darwin_x86_64)
+            asset="Fiat-Cryptography_${FIAT_VERSION}_macOS_x86_64"
+            expected_sha="c224be19460b87d020a1c28ec6b43642a368d1aa066a681bb0f8859809bcc539"
+            ;;
+        Linux_x86_64)
+            asset="Fiat-Cryptography_${FIAT_VERSION}_Linux_x86_64"
+            expected_sha="41ed19904870342cf7b77be050ef39d6b929548ed3251b875271c6f3b49fdb0e"
+            ;;
+        *)
+            echo "error: unsupported platform ${os}_${arch}; set FIAT_CRYPTO=/path/to/fiat_crypto" >&2
+            exit 1
+            ;;
+    esac
+
+    local cache_dir="${XDG_CACHE_HOME:-$HOME/.cache}/finneycurves-fiat/${FIAT_VERSION}"
+    local cached_bin="${cache_dir}/${asset}"
+    mkdir -p "$cache_dir"
+
+    if [[ ! -f "$cached_bin" ]]; then
+        local url="https://github.com/mit-plv/fiat-crypto/releases/download/${FIAT_VERSION}/${asset}"
+        echo "Downloading ${url} ..." >&2
+        curl -fsSL "$url" -o "${cached_bin}.tmp"
+        mv "${cached_bin}.tmp" "$cached_bin"
+    fi
+
+    local actual_sha
+    actual_sha="$(sha256_file "$cached_bin")"
+    if [[ "$actual_sha" != "$expected_sha" ]]; then
+        echo "error: SHA-256 mismatch for ${cached_bin}" >&2
+        echo "  expected: ${expected_sha}" >&2
+        echo "  actual:   ${actual_sha}" >&2
+        exit 1
+    fi
+
+    chmod +x "$cached_bin"
+    printf '%s\n' "$cached_bin"
+}
+
+FIAT_BIN="$(resolve_fiat_binary)"
+
+WORK_DIR="$(mktemp -d)"
+trap 'rm -rf "$WORK_DIR"' EXIT
+
+# Invoke through a fixed './fiat_crypto' symlink so line 1 of every generated
+# file records a deterministic argv[0] across machines.
+ln -s "$FIAT_BIN" "${WORK_DIR}/fiat_crypto"
+mkdir -p "${WORK_DIR}/out"
+
+N384_HEX="0xfffffffffffffffffffffffffffffffffffffffffffffffe267ad6b9071c17330362ea374cbd1d5136432c91592e0c71"
+N512_HEX="0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffedd2794cdfcf7475fffe2f922d0c8587e7602d68aa9a8c11986d52c874fa9b077"
+
+(
+    cd "$WORK_DIR"
+
+    echo "Synthesizing Finney-384 base field (word-by-word-montgomery, 6x64-bit limbs)..." >&2
+    ./fiat_crypto word-by-word-montgomery --lang Rust \
+        finney384_fe 64 '2^384 - 225114369' \
+        > out/fp384_64.rs
+
+    echo "Synthesizing Finney-384 scalar field (word-by-word-montgomery, 6x64-bit limbs)..." >&2
+    ./fiat_crypto word-by-word-montgomery --lang Rust \
+        finney384_sc 64 "$N384_HEX" \
+        > out/fn384_64.rs
+
+    echo "Synthesizing Finney-512 base field (word-by-word-montgomery, 8x64-bit limbs)..." >&2
+    ./fiat_crypto word-by-word-montgomery --lang Rust \
+        finney512_fe 64 '2^512 - 314258493' \
+        > out/fp512_64.rs
+
+    echo "Synthesizing Finney-512 scalar field (word-by-word-montgomery, 8x64-bit limbs)..." >&2
+    ./fiat_crypto word-by-word-montgomery --lang Rust \
+        finney512_sc 64 "$N512_HEX" \
+        > out/fn512_64.rs
+)
+
+FILES=(
+    "fp384_64.rs"
+    "fn384_64.rs"
+    "fp512_64.rs"
+    "fn512_64.rs"
+)
+
+if [[ "$MODE" == "check" ]]; then
+    status=0
+    for f in "${FILES[@]}"; do
+        gen="${WORK_DIR}/out/${f}"
+        dest="${REPO_ROOT}/src/fiat/${f}"
+        if [[ ! -f "$dest" ]]; then
+            echo "FAIL: missing committed file ${dest}" >&2
+            status=1
+        elif ! diff -u "$dest" "$gen"; then
+            echo "FAIL: ${dest} differs from freshly synthesized fiat-crypto output" >&2
+            status=1
+        fi
+    done
+    if [[ "$status" -eq 0 ]]; then
+        echo "OK: all 4 committed fiat-crypto files match fresh synthesis." >&2
+    fi
+    exit "$status"
+else
+    mkdir -p "${REPO_ROOT}/src/fiat"
+    for f in "${FILES[@]}"; do
+        cp "${WORK_DIR}/out/${f}" "${REPO_ROOT}/src/fiat/${f}"
+    done
+    echo "Wrote 4 synthesized files under src/fiat/." >&2
+fi

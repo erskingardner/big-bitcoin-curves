@@ -1,0 +1,221 @@
+//! Base-field arithmetic modulo `p = 2^512 - 314,258,493` for Finney-512.
+
+// `primefield::monty_field_params!` v0.14.0 calls `Uint::bits()` internally (deprecated in `crypto-bigint` 0.7.12).
+#![allow(deprecated)]
+
+use super::{Finney512, MODULUS};
+use elliptic_curve::{bigint::U512, ff::PrimeField as _, ops::BatchInvert};
+use subtle::{Choice, ConstantTimeEq, CtOption};
+
+#[cfg(finneycurves_backend = "fiat")]
+use crate::fiat::fp512_64::*;
+
+/// Base-field prime modulus `p = 2^512 - 314258493` in hexadecimal.
+pub const MODULUS_HEX: &str = "ffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffed44cbc3";
+
+primefield::monty_field_params! {
+    name: FieldParams,
+    modulus: MODULUS_HEX,
+    uint: U512,
+    byte_order: primefield::ByteOrder::BigEndian,
+    multiplicative_generator: 5,
+    doc: "Montgomery parameters for the Finney-512 base-field prime `p = 2^512 - 314,258,493`."
+}
+
+primefield::monty_field_element! {
+    name: FieldElement,
+    params: FieldParams,
+    uint: U512,
+    doc: "Element of the Finney-512 base field `F_p` (`p = 2^512 - 314,258,493`)."
+}
+
+#[cfg(not(finneycurves_backend = "fiat"))]
+primefield::monty_field_arithmetic! {
+    name: FieldElement,
+    params: FieldParams,
+    uint: U512
+}
+
+#[cfg(finneycurves_backend = "fiat")]
+primefield::fiat_monty_field_arithmetic! {
+    name: FieldElement,
+    params: FieldParams,
+    uint: U512,
+    non_mont: fiat_finney512_fe_non_montgomery_domain_field_element,
+    mont: fiat_finney512_fe_montgomery_domain_field_element,
+    from_mont: fiat_finney512_fe_from_montgomery,
+    to_mont: fiat_finney512_fe_to_montgomery,
+    add: fiat_finney512_fe_add,
+    sub: fiat_finney512_fe_sub,
+    mul: fiat_finney512_fe_mul,
+    neg: fiat_finney512_fe_opp,
+    square: fiat_finney512_fe_square,
+    divstep_precomp: fiat_finney512_fe_divstep_precomp,
+    divstep: fiat_finney512_fe_divstep,
+    msat: fiat_finney512_fe_msat,
+    selectnz: fiat_finney512_fe_selectznz
+}
+
+impl BatchInvert for FieldElement {}
+
+/// Curve equation coefficient `b = 7`.
+pub const EQUATION_B: FieldElement = FieldElement::from_u64(7);
+
+/// Non-trivial cube root of unity `beta` in `F_p` (`beta^3 == 1 mod p`, `beta != 1`)
+/// paired with [`super::LAMBDA`] such that `lambda * (x, y) = (beta * x, y)`.
+pub const BETA: FieldElement = FieldElement::from_hex_vartime(
+    "6e2d97a3412465768bd58d01498bca70c46da16f0793456bfcb09cef8d6bd8b7d0a9b41c4bc17716868276084804a246f4d83ff18b017f66924fa0af5853a859",
+);
+
+impl FieldElement {
+    /// Exponent `(p + 1) / 4` used for constant-time square roots (`p == 3 mod 4`).
+    const SQRT_EXP: U512 = MODULUS.as_ref().wrapping_add(&U512::ONE).shr_vartime(2);
+
+    /// Compute the modular square root `self^((p + 1) / 4) mod p` in constant time
+    /// using the active field arithmetic backend, verifying `root^2 == self`.
+    ///
+    /// Because [`Self::SQRT_EXP`] is a fixed public constant, iterating over its
+    /// bits executes a fixed instruction trace with no secret-dependent branches.
+    #[must_use]
+    pub fn sqrt(&self) -> CtOption<Self> {
+        let _ = core::marker::PhantomData::<Finney512>;
+        let cand = self.pow_fixed_const(&Self::SQRT_EXP);
+        CtOption::new(cand, cand.square().ct_eq(self))
+    }
+
+    /// Fixed-exponent binary exponentiation running strictly through `self.square()`
+    /// and `self.multiply(...)` on the active backend (`bigint` or `fiat`).
+    const fn pow_fixed_const(&self, exp: &U512) -> Self {
+        let mut acc = Self::ONE;
+        let mut i = U512::BITS;
+        while i > 0 {
+            i -= 1;
+            acc = acc.square();
+            if exp.bit_vartime(i) {
+                acc = acc.multiply(self);
+            }
+        }
+        acc
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{FieldElement, FieldParams, U512};
+    use crate::fiat::fp512_64::*;
+    use elliptic_curve::ff::PrimeField as _;
+    use proptest::prelude::*;
+    use subtle::{Choice, ConstantTimeEq, CtOption};
+
+    primefield::test_primefield!(FieldElement, U512);
+
+    #[cfg(target_pointer_width = "64")]
+    primefield::test_fiat_monty_field_arithmetic!(
+        name: FieldElement,
+        params: FieldParams,
+        uint: U512,
+        non_mont: fiat_finney512_fe_non_montgomery_domain_field_element,
+        mont: fiat_finney512_fe_montgomery_domain_field_element,
+        to_mont: fiat_finney512_fe_to_montgomery,
+        msat: fiat_finney512_fe_msat
+    );
+
+    #[cfg(target_pointer_width = "64")]
+    mod cross_backend {
+        use super::*;
+
+        primefield::monty_field_element! {
+            name: BigintFe,
+            params: FieldParams,
+            uint: U512,
+            doc: "Finney-512 base-field element pinned to crypto-bigint."
+        }
+        primefield::monty_field_arithmetic! {
+            name: BigintFe,
+            params: FieldParams,
+            uint: U512
+        }
+
+        primefield::monty_field_element! {
+            name: FiatFe,
+            params: FieldParams,
+            uint: U512,
+            doc: "Finney-512 base-field element pinned to fiat-crypto."
+        }
+        primefield::fiat_monty_field_arithmetic! {
+            name: FiatFe,
+            params: FieldParams,
+            uint: U512,
+            non_mont: fiat_finney512_fe_non_montgomery_domain_field_element,
+            mont: fiat_finney512_fe_montgomery_domain_field_element,
+            from_mont: fiat_finney512_fe_from_montgomery,
+            to_mont: fiat_finney512_fe_to_montgomery,
+            add: fiat_finney512_fe_add,
+            sub: fiat_finney512_fe_sub,
+            mul: fiat_finney512_fe_mul,
+            neg: fiat_finney512_fe_opp,
+            square: fiat_finney512_fe_square,
+            divstep_precomp: fiat_finney512_fe_divstep_precomp,
+            divstep: fiat_finney512_fe_divstep,
+            msat: fiat_finney512_fe_msat,
+            selectnz: fiat_finney512_fe_selectznz
+        }
+
+        fn check_pair(a_raw: &[u8; 64], b_raw: &[u8; 64]) {
+            let a_arr: super::super::super::FieldBytes = (*a_raw).into();
+            let a_big_opt = BigintFe::from_bytes(&a_arr).into_option();
+            let a_fiat_opt = FiatFe::from_bytes(&a_arr).into_option();
+            assert_eq!(a_big_opt.is_some(), a_fiat_opt.is_some());
+
+            let ab = BigintFe::from_uint_unchecked(U512::from_be_slice(a_raw));
+            let bb = BigintFe::from_uint_unchecked(U512::from_be_slice(b_raw));
+            let af = FiatFe::from_bytes(&ab.to_bytes()).unwrap();
+            let bf = FiatFe::from_bytes(&bb.to_bytes()).unwrap();
+
+            assert_eq!(ab.to_bytes(), af.to_bytes());
+            assert_eq!((ab + bb).to_bytes(), (af + bf).to_bytes());
+            assert_eq!((ab - bb).to_bytes(), (af - bf).to_bytes());
+            assert_eq!((ab * bb).to_bytes(), (af * bf).to_bytes());
+            assert_eq!(ab.square().to_bytes(), af.square().to_bytes());
+            assert_eq!(ab.double().to_bytes(), af.double().to_bytes());
+            assert_eq!((-ab).to_bytes(), (-af).to_bytes());
+            assert_eq!(bool::from(ab.is_zero()), bool::from(af.is_zero()));
+            assert_eq!(bool::from(ab.is_odd()), bool::from(af.is_odd()));
+            assert_eq!(bool::from(ab.ct_eq(&bb)), bool::from(af.ct_eq(&bf)));
+
+            let inv_b = ab.invert().into_option().map(|v| v.to_bytes());
+            let inv_f = af.invert().into_option().map(|v| v.to_bytes());
+            assert_eq!(inv_b, inv_f);
+        }
+
+        #[test]
+        fn cross_check_edge_cases() {
+            let zero = [0u8; 64];
+            let mut one = [0u8; 64];
+            one[63] = 1;
+            let mut p_minus_1 = [0xffu8; 64];
+            p_minus_1[60..64].copy_from_slice(&[0xed, 0x44, 0xcb, 0xc2]);
+            let mut p_exact = [0xffu8; 64];
+            p_exact[60..64].copy_from_slice(&[0xed, 0x44, 0xcb, 0xc3]);
+            let all_ff = [0xffu8; 64];
+            let mut limb_boundary = [0u8; 64];
+            limb_boundary[8..16].copy_from_slice(&[0xff; 8]);
+            limb_boundary[32..40].copy_from_slice(&[0xff; 8]);
+            limb_boundary[56..64].copy_from_slice(&[0xff; 8]);
+
+            let cases = [zero, one, p_minus_1, p_exact, all_ff, limb_boundary];
+            for a in &cases {
+                for b in &cases {
+                    check_pair(a, b);
+                }
+            }
+        }
+
+        proptest! {
+            #[test]
+            fn cross_check_proptest(a in any::<[u8; 64]>(), b in any::<[u8; 64]>()) {
+                check_pair(&a, &b);
+            }
+        }
+    }
+}

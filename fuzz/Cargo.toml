@@ -1,0 +1,30 @@
+[package]
+name = "finneycurves-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[workspace]
+
+[dependencies]
+arbitrary = { version = "1", features = ["derive"] }
+finneycurves = { path = ".." }
+libfuzzer-sys = "0.4"
+num-bigint = "0.4"
+
+[[bin]]
+name = "fuzz_decode"
+path = "fuzz_targets/fuzz_decode.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "fuzz_diff_arith"
+path = "fuzz_targets/fuzz_diff_arith.rs"
+test = false
+doc = false
+bench = false
