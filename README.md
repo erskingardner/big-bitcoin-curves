@@ -25,8 +25,8 @@ Cryptographic confidence in new curve parameters and arithmetic comes from **imp
 
 ### Current Scope & Phase 2 Roadmap
 
-- **Included in this phase (Core Arithmetic & Group Layer):** `F_p` and `F_n` arithmetic (`bigint` + `fiat-crypto`), complete Renes–Costello–Batina `a = 0` projective group operations, L1-resident compile-time fixed-base `mul_base_ct`, 2-stream constant-time GLV `mul_ct`, 4-stream GLV + width-5 w-NAF + Strauss `double_mul_vartime(a, P, b)`, compressed SEC 1 & BIP-340 even-`y` x-only point codecs, cross-implementation JSON vectors, Criterion benchmarks, `cargo-fuzz` targets, and empirical `dudect` side-channel analysis.
-- **Deferred to Phase 2:** Schnorr / BIP-340-style signing and verification, `SHA-384` / `SHA-512` tagged-hash domain separation, MuSig2 / ElligatorSwift extensions, and Hal-384 / Hal-512 2-cycle partner curves—pending alignment on the exact upstream signature specification.
+- **Included in this phase (Core Arithmetic & Group Layer):** `F_p` and `F_n` arithmetic (`bigint` + `fiat-crypto`), complete Renes–Costello–Batina `a = 0` projective group operations on all secret-handling paths, L1-resident compile-time fixed-base `mul_base_ct`, 2-stream constant-time GLV `mul_ct`, fast Jacobian (`2M + 5S` / `8M + 3S`) 4-stream GLV + width-5 w-NAF + Strauss `double_mul_affine_vartime` / `double_mul_vartime`, compressed SEC 1 & BIP-340 even-`y` x-only point codecs, cross-implementation JSON vectors, Criterion benchmarks, `cargo-fuzz` targets, empirical `dudect` side-channel analysis, and multi-arch / bare-metal `#![no_std]` GitHub Actions CI ([`.github/workflows/ci.yml`](.github/workflows/ci.yml)).
+- **Phase 2 (Design & Ecosystem Survey Ready — [`docs/SCHNORR_DESIGN.md`](docs/SCHNORR_DESIGN.md)):** Schnorr / BIP-340-style signing and verification (`SHA-384` / `SHA-512` tagged-hash domain separation), MuSig2 / ElligatorSwift extensions, and Hal-384 / Hal-512 2-cycle partner curves.
 
 ---
 
@@ -67,12 +67,12 @@ Both curves scan `p = 2^384 − c` requiring `p ≡ 7 (mod 12)`, prime order `n 
 - **GLV scalar multiplication:**
   - `mul_base_ct(&k)`: constant-time fixed-base `k · G` with linear 8-entry masked window scans and `core::hint::black_box` sign-mask barriers.
   - `mul_ct(&P, &k)`: constant-time variable-base `k · P` using 2-stream GLV decomposition (`|k1|, |k2| < 2^192` or `< 2^256`) and two 8-point `LookupTable`s, halving curve doublings.
-  - `double_mul_vartime(&a, &P, &b)`: **variable-time (public verification inputs only)** `a · P + b · G` using 4-stream GLV decomposition, width-5 w-NAF recoding, and Strauss interleaved doubling.
+  - `double_mul_affine_vartime(&a, &P_aff, &b)` & `double_mul_vartime(&a, &P, &b)`: **variable-time (public verification inputs only)** `a · P + b · G` using 4-stream GLV decomposition, width-5 w-NAF recoding, compile-time `G`/`φ(G)` affine odd tables, single-inversion batch-normalized `P`/`φ(P)` affine odd tables, and `2M + 5S` / `8M + 3S` Jacobian Strauss interleaved doubling.
 - **Canonical point codecs:** Fixed-width compressed SEC 1 (`49` / `65` bytes), BIP-340 even-`y` x-only (`48` / `64` bytes), and `Sec1Point`, enforcing canonical `< p` coordinates and `y² ≡ x³ + 7 (mod p)`.
 
 ### Apple M4 Max Performance Snapshot (`rustc 1.100.1 --release`, `#![forbid(unsafe_code)]`)
 
-Full methodology and 24-benchmark breakdown in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md):
+Full methodology and 26-benchmark breakdown in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md):
 
 | Operation | Finney-384 (`bigint`) | Finney-384 (`fiat`) | Finney-512 (`bigint`) | Finney-512 (`fiat`) |
 |---|---:|---:|---:|---:|
@@ -82,7 +82,8 @@ Full methodology and 24-benchmark breakdown in [`docs/BENCHMARKS.md`](docs/BENCH
 | `scalar/split_glv` (CT) | **`367.83 ns`** | `368.71 ns` | `583.16 ns` | **`575.93 ns`** |
 | `group/mul_base_ct` (`k · G`) | `122.47 µs` | **`94.72 µs`** | `243.68 µs` | **`184.97 µs`** |
 | `group/mul_ct_glv` (`k · P`) | `211.01 µs` | **`176.08 µs`** | `415.53 µs` | **`337.82 µs`** |
-| `group/double_mul_vartime` (`a · P + b · G`) | `245.35 µs` | **`198.75 µs`** | `493.62 µs` | **`393.10 µs`** |
+| `group/double_mul_vartime` (`a · P + b · G`) | `182.90 µs` | **`158.28 µs`** | `364.80 µs` | **`314.01 µs`** |
+| `group/double_mul_affine_vartime` (`a · P_aff + b · G`) | `175.95 µs` | **`139.17 µs`** | `352.23 µs` | **`277.76 µs`** |
 
 ---
 
@@ -137,6 +138,7 @@ cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — Dependency inventory, complete `EquationAIsZero` group law, L1-resident 8-accumulator `BASEPOINT_TABLE`, and GLV shift bounds.
 - [`docs/CONSTANT_TIME.md`](docs/CONSTANT_TIME.md) — Function-by-function constant-time audit, ARM64 disassembly check, and Apple M4 Max `dudect` (`PSTATE.DIT`) results.
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — Criterion micro-benchmark tables and `bigint` vs `fiat` trade-offs.
+- [`docs/SCHNORR_DESIGN.md`](docs/SCHNORR_DESIGN.md) — Phase 2 Schnorr signature ecosystem survey, subtle implementation traps, and recommended Rust architecture.
 - [`docs/REFERENCES.md`](docs/REFERENCES.md) — Complete bibliography of papers, standards, tools, and repositories consulted.
 
 ## License

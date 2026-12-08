@@ -1,0 +1,106 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  lint-and-targets:
+    name: Format, Clippy, Docs & Bare-Metal Targets
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+          components: rustfmt, clippy
+          targets: aarch64-unknown-none, thumbv7em-none-eabihf, wasm32-unknown-unknown
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --all -- --check
+      - name: Clippy (bigint backend)
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Clippy (fiat backend)
+        env:
+          RUSTFLAGS: --cfg finneycurves_backend="fiat"
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Clippy (cargo-fuzz targets)
+        run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+      - name: Check rustdoc
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --no-deps
+      - name: Bare-metal 64-bit no_std (aarch64-unknown-none, bigint & fiat)
+        run: |
+          cargo check --target aarch64-unknown-none
+          RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo check --target aarch64-unknown-none
+      - name: Bare-metal 32-bit ARM Cortex-M & WebAssembly 32-bit
+        run: |
+          cargo check --target thumbv7em-none-eabihf
+          cargo check --target wasm32-unknown-unknown
+
+  test:
+    name: Test (${{ matrix.os }}, ${{ matrix.backend }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        backend: [bigint, fiat]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.backend }}
+      - uses: taiki-e/install-action@cargo-nextest
+      - name: Run test suite & vector reproducibility check
+        env:
+          RUSTFLAGS: ${{ matrix.backend == 'fiat' && '--cfg finneycurves_backend="fiat"' || '' }}
+        run: |
+          cargo nextest run --release
+          cargo test --doc --release
+          cargo run --release --example gen_vectors -- --check
+      - name: Run empirical dudect constant-time smoke check
+        env:
+          RUSTFLAGS: ${{ matrix.backend == 'fiat' && '--cfg finneycurves_backend="fiat"' || '' }}
+        run: cargo run --release --example ct_dudect -- --enable-dit
+
+  fiat-and-go-crosscheck:
+    name: Fiat-Crypto Synthesis & Go Cross-Check
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.24"
+      - name: Verify committed src/fiat/*.rs against fresh fiat-crypto v0.1.6 synthesis
+        run: ./scripts/regen-fiat.sh --check
+      - name: Verify all 340 v1 test vectors against roasbeef/finneycurves (Go)
+        run: ./scripts/crosscheck-go.sh
+
+  supply-chain:
+    name: Supply-Chain Hygiene (cargo-deny & cargo-vet)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny, cargo-vet
+      - name: Run cargo deny
+        run: cargo deny check
+      - name: Run cargo vet
+        run: cargo vet

@@ -7,7 +7,7 @@ use super::{Finney384, MODULUS};
 use elliptic_curve::{bigint::U384, ff::PrimeField as _, ops::BatchInvert};
 use subtle::{Choice, ConstantTimeEq, CtOption};
 
-#[cfg(finneycurves_backend = "fiat")]
+#[cfg(all(finneycurves_backend = "fiat", target_pointer_width = "64"))]
 use crate::fiat::fp384_64::*;
 
 /// Base-field prime modulus `p = 2^384 - 225114369` in hexadecimal.
@@ -29,14 +29,14 @@ primefield::monty_field_element! {
     doc: "Element of the Finney-384 base field `F_p` (`p = 2^384 - 225,114,369`)."
 }
 
-#[cfg(not(finneycurves_backend = "fiat"))]
+#[cfg(not(all(finneycurves_backend = "fiat", target_pointer_width = "64")))]
 primefield::monty_field_arithmetic! {
     name: FieldElement,
     params: FieldParams,
     uint: U384
 }
 
-#[cfg(finneycurves_backend = "fiat")]
+#[cfg(all(finneycurves_backend = "fiat", target_pointer_width = "64"))]
 primefield::fiat_monty_field_arithmetic! {
     name: FieldElement,
     params: FieldParams,
@@ -74,7 +74,7 @@ impl FieldElement {
     /// Compute the modular square root `self^((p + 1) / 4) mod p` in constant time
     /// using the active field arithmetic backend, verifying `root^2 == self`.
     ///
-    /// Because [`Self::SQRT_EXP`] is a fixed public constant, iterating over its
+    /// Because `Self::SQRT_EXP` is a fixed public constant, iterating over its
     /// bits executes a fixed instruction trace with no secret-dependent branches.
     #[must_use]
     pub fn sqrt(&self) -> CtOption<Self> {
@@ -97,14 +97,30 @@ impl FieldElement {
         }
         acc
     }
+
+    /// Variable-time field inversion (`1 / self`) using word-batched `jumpdivsteps`.
+    ///
+    /// **Security Warning:** Variable-time; strictly for public curve coordinates inside
+    /// `double_mul_vartime` / `mul_base_vartime`.
+    #[inline]
+    #[must_use]
+    pub(crate) fn invert_vartime_fast(&self) -> CtOption<Self> {
+        self.0.invert_vartime().map(Self)
+    }
 }
 
 #[cfg(test)]
 mod tests {
-    use super::{FieldElement, FieldParams, U384};
+    #[cfg(target_pointer_width = "64")]
+    use super::FieldParams;
+    use super::{FieldElement, U384};
+    #[cfg(target_pointer_width = "64")]
     use crate::fiat::fp384_64::*;
+    #[cfg(target_pointer_width = "64")]
     use elliptic_curve::ff::PrimeField as _;
+    #[cfg(target_pointer_width = "64")]
     use proptest::prelude::*;
+    #[cfg(target_pointer_width = "64")]
     use subtle::{Choice, ConstantTimeEq, CtOption};
 
     primefield::test_primefield!(FieldElement, U384);

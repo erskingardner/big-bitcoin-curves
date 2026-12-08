@@ -17,9 +17,9 @@ macro_rules! impl_curve_ops {
     ) => {
         mod ops_impl {
             use super::{
-                AffinePoint, FieldBytes, FieldElement, GENERATOR_X, GENERATOR_Y, ProjectivePoint,
-                Scalar, endomorphism_affine, endomorphism_projective, glv::decompose_scalar,
-                $curve, $uint,
+                AffinePoint, BETA, FieldBytes, FieldElement, GENERATOR_X, GENERATOR_Y,
+                ProjectivePoint, Scalar, endomorphism_projective, glv::decompose_scalar, $curve,
+                $uint,
             };
             use elliptic_curve::{
                 ops::Double,
@@ -176,6 +176,69 @@ macro_rules! impl_curve_ops {
             static BASEPOINT_TABLE: [[(FieldElement, FieldElement); 8]; BASEPOINT_WINDOWS] =
                 build_basepoint_table();
 
+            /// Build `[1G, 3G, 5G, 7G, 9G, 11G, 13G, 15G]` in affine coordinates at compile time
+            /// for width-5 w-NAF Strauss verification (`0` runtime table setup for `G`).
+            const fn build_odd_g_table() -> [(FieldElement, FieldElement); 8] {
+                let g1 = ConstJac {
+                    x: GENERATOR_X,
+                    y: GENERATOR_Y,
+                    z: FieldElement::ONE,
+                };
+                let g2 = g1.double_a0();
+                let mut pts = [g1; 8];
+                let mut i = 1usize;
+                while i < 8 {
+                    pts[i] = pts[i - 1].add_distinct(g2);
+                    i += 1;
+                }
+
+                // `pts[0] = 1G` already has `Z = 1`; batch-invert `pts[1..8].z` in one `const_invert`.
+                let mut prefix = [FieldElement::ONE; 7];
+                prefix[0] = pts[1].z;
+                let mut idx = 1usize;
+                while idx < 7 {
+                    prefix[idx] = prefix[idx - 1].multiply(&pts[idx + 1].z);
+                    idx += 1;
+                }
+
+                let mut inv_acc = prefix[6].const_invert();
+                let mut table = [(GENERATOR_X, GENERATOR_Y); 8];
+                let mut k = 7usize;
+                while k > 0 {
+                    k -= 1;
+                    let z_inv = if k > 0 {
+                        let zi = inv_acc.multiply(&prefix[k - 1]);
+                        inv_acc = inv_acc.multiply(&pts[k + 1].z);
+                        zi
+                    } else {
+                        inv_acc
+                    };
+                    let z_inv2 = z_inv.square();
+                    let z_inv3 = z_inv2.multiply(&z_inv);
+                    table[k + 1] = (
+                        pts[k + 1].x.multiply(&z_inv2),
+                        pts[k + 1].y.multiply(&z_inv3),
+                    );
+                }
+                table
+            }
+
+            /// Build `[1*phi(G), 3*phi(G), ..., 15*phi(G)]` in affine coordinates at compile time
+            /// via `phi(x, y) = (BETA * x, y)`.
+            const fn build_odd_phi_g_table() -> [(FieldElement, FieldElement); 8] {
+                let odd_g = build_odd_g_table();
+                let mut out = [(FieldElement::ZERO, FieldElement::ZERO); 8];
+                let mut i = 0usize;
+                while i < 8 {
+                    out[i] = (odd_g[i].0.multiply(&BETA), odd_g[i].1);
+                    i += 1;
+                }
+                out
+            }
+
+            static ODD_G_TABLE: [(FieldElement, FieldElement); 8] = build_odd_g_table();
+            static ODD_PHI_G_TABLE: [(FieldElement, FieldElement); 8] = build_odd_phi_g_table();
+
             /// Constant-time signed lookup into an 8-entry affine window (`digit in -8..=8`).
             ///
             /// Scans all 8 entries unconditionally using [`subtle::ConstantTimeEq`] and
@@ -216,31 +279,177 @@ macro_rules! impl_curve_ops {
                     .unwrap_or(AffinePoint::IDENTITY)
             }
 
-            /// Variable-time signed lookup into an 8-entry affine window (`digit in -8..=8`).
+            /// Variable-time `a = 0` Jacobian point `(X : Y : Z)` representing `(X/Z^2, Y/Z^3)`
+            /// when `infinity == false` (with invariant `Z != 0`).
+            ///
+            /// Used strictly inside variable-time public-input operations (`mul_base_vartime`,
+            /// `double_mul_affine_vartime`, `double_mul_vartime`), while all secret-handling paths
+            /// remain on `primeorder`'s complete Renes-Costello-Batina formulas.
+            #[derive(Copy, Clone)]
+            struct VartimeJac {
+                x: FieldElement,
+                y: FieldElement,
+                z: FieldElement,
+                infinity: bool,
+            }
+
+            impl VartimeJac {
+                const INFINITY: Self = Self {
+                    x: FieldElement::ZERO,
+                    y: FieldElement::ONE,
+                    z: FieldElement::ZERO,
+                    infinity: true,
+                };
+
+                #[inline]
+                const fn from_affine_xy(x: FieldElement, y: FieldElement) -> Self {
+                    Self {
+                        x,
+                        y,
+                        z: FieldElement::ONE,
+                        infinity: false,
+                    }
+                }
+
+                /// `a = 0` Jacobian doubling (`dbl-2009-l`, `2M + 5S`), handling `O` and `Y == 0`.
+                #[inline]
+                fn double(&self) -> Self {
+                    if self.infinity || bool::from(self.y.is_zero()) {
+                        return Self::INFINITY;
+                    }
+                    let a = self.x.square();
+                    let b = self.y.square();
+                    let c = b.square();
+                    let d = (self.x + b).square() - a - c;
+                    let d = d.double();
+                    let e = a.double() + a;
+                    let f = e.square();
+                    let x3 = f - d.double();
+                    let eight_c = c.double().double().double();
+                    let y3 = e * (d - x3) - eight_c;
+                    let z3 = (self.y * self.z).double();
+                    Self {
+                        x: x3,
+                        y: y3,
+                        z: z3,
+                        infinity: false,
+                    }
+                }
+
+                /// Mixed Jacobian + affine addition (`madd-2007-bl` variant, `8M + 3S`) for a
+                /// finite valid affine point `(qx, qy)`, with exact fallback when `P == +/-Q`.
+                #[inline]
+                fn add_affine(&self, qx: &FieldElement, qy: &FieldElement) -> Self {
+                    if self.infinity {
+                        return Self::from_affine_xy(*qx, *qy);
+                    }
+                    let z1z1 = self.z.square();
+                    let u2 = *qx * z1z1;
+                    let s2 = *qy * self.z * z1z1;
+                    let h = u2 - self.x;
+                    let r = (s2 - self.y).double();
+                    if bool::from(h.is_zero()) {
+                        return if bool::from(r.is_zero()) {
+                            self.double()
+                        } else {
+                            Self::INFINITY
+                        };
+                    }
+                    let i = h.double().square();
+                    let j = h * i;
+                    let v = self.x * i;
+                    let x3 = r.square() - j - v.double();
+                    let y3 = r * (v - x3) - (self.y * j).double();
+                    let z3 = (self.z * h).double();
+                    Self {
+                        x: x3,
+                        y: y3,
+                        z: z3,
+                        infinity: false,
+                    }
+                }
+
+                /// Full Jacobian + Jacobian addition (`add-2007-bl`, `11M + 5S`), handling all
+                /// identity, doubling (`P == Q`), and inverse (`P == -Q`) edge cases.
+                #[inline]
+                fn add_jac(&self, rhs: &Self) -> Self {
+                    if self.infinity {
+                        return *rhs;
+                    }
+                    if rhs.infinity {
+                        return *self;
+                    }
+                    let z1z1 = self.z.square();
+                    let z2z2 = rhs.z.square();
+                    let u1 = self.x * z2z2;
+                    let u2 = rhs.x * z1z1;
+                    let s1 = self.y * rhs.z * z2z2;
+                    let s2 = rhs.y * self.z * z1z1;
+                    let h = u2 - u1;
+                    let r = (s2 - s1).double();
+                    if bool::from(h.is_zero()) {
+                        return if bool::from(r.is_zero()) {
+                            self.double()
+                        } else {
+                            Self::INFINITY
+                        };
+                    }
+                    let i = h.double().square();
+                    let j = h * i;
+                    let v = u1 * i;
+                    let x3 = r.square() - j - v.double();
+                    let y3 = r * (v - x3) - (s1 * j).double();
+                    let z3 = ((self.z + rhs.z).square() - z1z1 - z2z2) * h;
+                    Self {
+                        x: x3,
+                        y: y3,
+                        z: z3,
+                        infinity: false,
+                    }
+                }
+
+                /// Normalize to [`ProjectivePoint`] using a single variable-time field inversion.
+                #[inline]
+                fn to_projective(self) -> ProjectivePoint {
+                    if self.infinity {
+                        return ProjectivePoint::IDENTITY;
+                    }
+                    let Some(z_inv) = self.z.invert_vartime_fast().into_option() else {
+                        return ProjectivePoint::IDENTITY;
+                    };
+                    let z_inv2 = z_inv.square();
+                    let z_inv3 = z_inv2 * z_inv;
+                    let ax = self.x * z_inv2;
+                    let ay = self.y * z_inv3;
+                    AffinePoint::from_coordinates(&ax.to_bytes(), &ay.to_bytes())
+                        .into_option()
+                        .map_or(ProjectivePoint::IDENTITY, ProjectivePoint::from)
+                }
+            }
+
             #[inline]
-            fn select_window_vartime(
+            fn add_window_digit_vartime(
+                acc: &mut VartimeJac,
                 window: &[(FieldElement, FieldElement); 8],
                 digit: i8,
-            ) -> AffinePoint {
+            ) {
                 debug_assert!((-8..=8).contains(&digit));
                 let abs = digit.unsigned_abs();
                 if abs == 0 {
-                    return AffinePoint::IDENTITY;
+                    return;
                 }
                 let (x, mut y) = window[(abs - 1) as usize];
                 if digit < 0 {
                     y = -y;
                 }
-                AffinePoint::from_coordinates(&x.to_bytes(), &y.to_bytes())
-                    .into_option()
-                    .expect("precomputed basepoint multiple is on curve")
+                *acc = acc.add_affine(&x, &y);
             }
 
             /// Constant-time fixed-base scalar multiplication `k * G`.
             ///
             /// # Constant-Time Properties
             /// - Decomposes `k` into fixed-length signed radix-16 digits (`[-8, 8]`).
-            /// - Scans every entry of each 8-point window in [`BASEPOINT_TABLE`] with
+            /// - Scans every entry of each 8-point window in `BASEPOINT_TABLE` with
             ///   `subtle` conditional selection and an explicit `black_box` sign mask.
             /// - Routes the 8 nibbles of each 32-bit group into 8 projective accumulators
             ///   and combines them via 7 fixed 4-doubling Horner steps using `primeorder`'s
@@ -271,22 +480,24 @@ macro_rules! impl_curve_ops {
                 sum
             }
 
-            /// Variable-time fixed-base scalar multiplication `k * G` (public scalars only).
+            /// Variable-time fixed-base scalar multiplication `k * G` (public scalars only)
+            /// using [`BASEPOINT_TABLE`] and Jacobian `2M + 5S` / `8M + 3S` accumulation.
             #[must_use]
             pub(crate) fn mul_base_vartime(k: &Scalar) -> ProjectivePoint {
                 let digits = Radix16Decomposition::<Radix16Digits<$curve>>::new(k);
-                let mut acc = [ProjectivePoint::IDENTITY; 8];
-                acc[0] = ProjectivePoint::from(select_window_vartime(
+                let mut acc = [VartimeJac::INFINITY; 8];
+                add_window_digit_vartime(
+                    &mut acc[0],
                     &BASEPOINT_TABLE[$field_len / 4],
                     digits[$field_len * 2],
-                ));
+                );
 
                 for w in (0..($field_len / 4)).rev() {
                     let window = &BASEPOINT_TABLE[w];
                     for r in 0..8 {
                         let d = digits[w * 8 + r];
                         if d != 0 {
-                            acc[r] += select_window_vartime(window, d);
+                            add_window_digit_vartime(&mut acc[r], window, d);
                         }
                     }
                 }
@@ -294,11 +505,11 @@ macro_rules! impl_curve_ops {
                 let mut sum = acc[7];
                 for r in (0..7).rev() {
                     for _ in 0..4 {
-                        sum = Double::double(&sum);
+                        sum = sum.double();
                     }
-                    sum += acc[r];
+                    sum = sum.add_jac(&acc[r]);
                 }
-                sum
+                sum.to_projective()
             }
 
             /// Constant-time variable-base scalar multiplication `k * P` using GLV
@@ -371,43 +582,95 @@ macro_rules! impl_curve_ops {
                 (out, pos)
             }
 
-            /// Build the 8 odd multiples `[1Q, 3Q, 5Q, 7Q, 9Q, 11Q, 13Q, 15Q]` for width-5 w-NAF.
-            fn build_odd_table(q: ProjectivePoint) -> [ProjectivePoint; 8] {
-                let q2 = Double::double(&q);
-                let mut tbl = [q; 8];
+            /// Build the 8 affine odd multiples `[1P, 3P, 5P, 7P, 9P, 11P, 13P, 15P]` of a valid
+            /// non-identity affine point `(px, py)` using Jacobian increments and a single
+            /// 7-element Montgomery batch inversion (`invert_vartime_fast`).
+            fn build_odd_affine_table(
+                px: FieldElement,
+                py: FieldElement,
+            ) -> [(FieldElement, FieldElement); 8] {
+                let p1 = VartimeJac::from_affine_xy(px, py);
+                let p2 = p1.double();
+
+                let mut jac_odd = [VartimeJac::INFINITY; 7];
+                jac_odd[0] = p2.add_affine(&px, &py);
                 let mut i = 1usize;
-                while i < 8 {
-                    tbl[i] = tbl[i - 1] + q2;
+                while i < 7 {
+                    jac_odd[i] = jac_odd[i - 1].add_jac(&p2);
                     i += 1;
+                }
+
+                // On prime-order `Finney384`/`Finney512` (`n >> 16`), `{3, 5, ..., 15} * P` are
+                // all finite for non-identity `P`, so every `jac_odd[k].z` is non-zero.
+                let mut prefix = [FieldElement::ONE; 7];
+                prefix[0] = jac_odd[0].z;
+                let mut idx = 1usize;
+                while idx < 7 {
+                    prefix[idx] = prefix[idx - 1] * jac_odd[idx].z;
+                    idx += 1;
+                }
+
+                let mut inv_acc = prefix[6]
+                    .invert_vartime_fast()
+                    .into_option()
+                    .expect("odd multiples 3P..=15P of prime-order point are finite");
+
+                let mut tbl = [(px, py); 8];
+                let mut k = 7usize;
+                while k > 0 {
+                    k -= 1;
+                    let z_inv = if k > 0 {
+                        let zi = inv_acc * prefix[k - 1];
+                        inv_acc *= jac_odd[k].z;
+                        zi
+                    } else {
+                        inv_acc
+                    };
+                    let z_inv2 = z_inv.square();
+                    let z_inv3 = z_inv2 * z_inv;
+                    tbl[k + 1] = (jac_odd[k].x * z_inv2, jac_odd[k].y * z_inv3);
                 }
                 tbl
             }
 
             #[inline]
-            fn add_wnaf_digit(acc: &mut ProjectivePoint, tbl: &[ProjectivePoint; 8], d: i8) {
-                if d > 0 {
-                    #[allow(clippy::cast_sign_loss)]
-                    let idx = (d as usize) >> 1;
-                    *acc += tbl[idx];
-                } else if d < 0 {
-                    #[allow(clippy::cast_sign_loss)]
-                    let idx = ((-d) as usize) >> 1;
-                    *acc -= tbl[idx];
+            fn add_wnaf_affine(
+                acc: &mut VartimeJac,
+                tbl: &[(FieldElement, FieldElement); 8],
+                stream_neg: bool,
+                d: i8,
+            ) {
+                if d == 0 {
+                    return;
                 }
+                let idx = (d.unsigned_abs() as usize) >> 1;
+                let (qx, mut qy) = tbl[idx];
+                if (d < 0) ^ stream_neg {
+                    qy = -qy;
+                }
+                *acc = acc.add_affine(&qx, &qy);
             }
 
-            /// Variable-time double-base scalar multiplication `a * P + b * G` using
-            /// 4-stream GLV endomorphism decomposition, width-5 w-NAF recoding, and
-            /// Strauss/Shamir interleaved doubling.
+            /// Variable-time double-base scalar multiplication `a * P + b * G` on an
+            /// already-normalized [`AffinePoint`] `P` (saving an initial `to_affine` inversion
+            /// when verifying against a parsed public key).
             ///
-            /// **Security Warning:** Executes data-dependent branches on scalar digits.
-            /// Use **only** on public inputs (such as signature verification).
+            /// Uses 4-stream GLV decomposition, width-5 w-NAF recoding, compile-time affine odd
+            /// tables for `G` and `phi(G)`, single-inversion batch-normalized affine odd tables
+            /// for `P` and `phi(P)`, and Jacobian (`2M + 5S` / `8M + 3S`) Strauss interleaving.
+            ///
+            /// **Security Warning:** Executes data-dependent branches on scalar digits and
+            /// coordinates. Use **only** on public inputs (such as signature verification).
             #[must_use]
-            pub fn double_mul_vartime(
+            pub fn double_mul_affine_vartime(
                 a: &Scalar,
-                p: &ProjectivePoint,
+                p: &AffinePoint,
                 b: &Scalar,
             ) -> ProjectivePoint {
+                if bool::from(a.is_zero()) || bool::from(p.is_identity()) {
+                    return mul_base_vartime(b);
+                }
+
                 let (a1_sc, a2_sc) = decompose_scalar(a);
                 let a1_neg = bool::from(a1_sc.is_high());
                 let a2_neg = bool::from(a2_sc.is_high());
@@ -420,15 +683,6 @@ macro_rules! impl_curve_ops {
                 let b1_u = (if b1_neg { -b1_sc } else { b1_sc }).to_canonical();
                 let b2_u = (if b2_neg { -b2_sc } else { b2_sc }).to_canonical();
 
-                let p1 = if a1_neg { -(*p) } else { *p };
-                let p_phi = endomorphism_projective(p);
-                let p2 = if a2_neg { -p_phi } else { p_phi };
-
-                let g = ProjectivePoint::GENERATOR;
-                let g1 = if b1_neg { -g } else { g };
-                let g_phi = ProjectivePoint::from(endomorphism_affine(&AffinePoint::GENERATOR));
-                let g2 = if b2_neg { -g_phi } else { g_phi };
-
                 let (w_a1, l_a1) = encode_wnaf5(a1_u);
                 let (w_a2, l_a2) = encode_wnaf5(a2_u);
                 let (w_b1, l_b1) = encode_wnaf5(b1_u);
@@ -439,30 +693,60 @@ macro_rules! impl_curve_ops {
                     return ProjectivePoint::IDENTITY;
                 }
 
-                let tbl_p1 = build_odd_table(p1);
-                let tbl_p2 = build_odd_table(p2);
-                let tbl_g1 = build_odd_table(g1);
-                let tbl_g2 = build_odd_table(g2);
+                let px = FieldElement::from_bytes(&p.x())
+                    .into_option()
+                    .expect("non-identity AffinePoint has canonical x");
+                let py = FieldElement::from_bytes(&p.y())
+                    .into_option()
+                    .expect("non-identity AffinePoint has canonical y");
 
-                let mut acc = ProjectivePoint::IDENTITY;
+                let tbl_p1 = build_odd_affine_table(px, py);
+                let mut tbl_p2 = [(FieldElement::ZERO, FieldElement::ZERO); 8];
+                if l_a2 > 0 {
+                    let mut i = 0usize;
+                    while i < 8 {
+                        tbl_p2[i] = (tbl_p1[i].0 * BETA, tbl_p1[i].1);
+                        i += 1;
+                    }
+                }
+
+                let mut acc = VartimeJac::INFINITY;
                 let mut started = false;
                 for pos in (0..max_len).rev() {
                     if started {
-                        acc = Double::double(&acc);
+                        acc = acc.double();
                     }
                     let d1 = w_a1[pos];
                     let d2 = w_a2[pos];
                     let d3 = w_b1[pos];
                     let d4 = w_b2[pos];
                     if (d1 | d2 | d3 | d4) != 0 {
-                        add_wnaf_digit(&mut acc, &tbl_p1, d1);
-                        add_wnaf_digit(&mut acc, &tbl_p2, d2);
-                        add_wnaf_digit(&mut acc, &tbl_g1, d3);
-                        add_wnaf_digit(&mut acc, &tbl_g2, d4);
+                        add_wnaf_affine(&mut acc, &tbl_p1, a1_neg, d1);
+                        add_wnaf_affine(&mut acc, &tbl_p2, a2_neg, d2);
+                        add_wnaf_affine(&mut acc, &ODD_G_TABLE, b1_neg, d3);
+                        add_wnaf_affine(&mut acc, &ODD_PHI_G_TABLE, b2_neg, d4);
                         started = true;
                     }
                 }
-                acc
+                acc.to_projective()
+            }
+
+            /// Variable-time double-base scalar multiplication `a * P + b * G` using
+            /// 4-stream GLV endomorphism decomposition, width-5 w-NAF recoding, and
+            /// Jacobian (`2M + 5S` / `8M + 3S`) Strauss/Shamir interleaved doubling.
+            ///
+            /// **Security Warning:** Executes data-dependent branches on scalar digits and
+            /// coordinates. Use **only** on public inputs (such as signature verification).
+            #[must_use]
+            pub fn double_mul_vartime(
+                a: &Scalar,
+                p: &ProjectivePoint,
+                b: &Scalar,
+            ) -> ProjectivePoint {
+                if bool::from(a.is_zero()) {
+                    return mul_base_vartime(b);
+                }
+                double_mul_affine_vartime(a, &p.to_affine(), b)
             }
 
             /// `primeorder::MulBackend` hooking our compile-time `BASEPOINT_TABLE` and
@@ -554,8 +838,8 @@ macro_rules! impl_curve_ops {
         }
 
         pub use ops_impl::{
-            GlvBackend, decode_compressed, decode_xonly, double_mul_vartime, encode_compressed,
-            encode_xonly, mul_base_ct, mul_ct,
+            GlvBackend, decode_compressed, decode_xonly, double_mul_affine_vartime,
+            double_mul_vartime, encode_compressed, encode_xonly, mul_base_ct, mul_ct,
         };
     };
 }

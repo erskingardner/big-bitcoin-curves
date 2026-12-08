@@ -412,11 +412,13 @@ fn verify_glv_basis_and_edge_scalar_bounds_and_mul_agreement() {
             assert_eq!(r_strauss_a, r_base_ct);
         }
 
-        // Degenerate/colliding 4-stream Strauss combinations: P = G, -G, phi(G), cancellations.
+        // Degenerate/colliding 4-stream Strauss combinations: P = G, -G, phi(G), cancellations,
+        // and multi-bit mid-loop Jacobian `H == 0` collisions (`P == Q` and `P == -Q`).
         let one = finney384::Scalar::ONE;
         let neg_one = -one;
         let lam = finney384::LAMBDA;
         let phi_g = finney384::endomorphism_projective(&g);
+        let multi = finney384::Scalar::from_u64(0x0135_79bd_f246_8ace);
         assert_eq!(
             finney384::double_mul_vartime(&one, &g, &neg_one),
             finney384::ProjectivePoint::IDENTITY
@@ -428,6 +430,18 @@ fn verify_glv_basis_and_edge_scalar_bounds_and_mul_agreement() {
         assert_eq!(
             finney384::double_mul_vartime(&lam, &g, &lam),
             finney384::mul_base_ct(&(lam + lam))
+        );
+        assert_eq!(
+            finney384::double_mul_affine_vartime(&multi, &finney384::GENERATOR, &multi),
+            finney384::mul_base_ct(&(multi + multi))
+        );
+        assert_eq!(
+            finney384::double_mul_affine_vartime(&multi, &finney384::GENERATOR, &(-multi)),
+            finney384::ProjectivePoint::IDENTITY
+        );
+        assert_eq!(
+            finney384::double_mul_affine_vartime(&multi, &finney384::AffinePoint::IDENTITY, &lam),
+            finney384::mul_base_ct(&lam)
         );
     }
 
@@ -484,6 +498,7 @@ fn verify_glv_basis_and_edge_scalar_bounds_and_mul_agreement() {
         let neg_one = -one;
         let lam = finney512::LAMBDA;
         let phi_g = finney512::endomorphism_projective(&g);
+        let multi = finney512::Scalar::from_u64(0x0135_79bd_f246_8ace);
         assert_eq!(
             finney512::double_mul_vartime(&one, &g, &neg_one),
             finney512::ProjectivePoint::IDENTITY
@@ -495,6 +510,18 @@ fn verify_glv_basis_and_edge_scalar_bounds_and_mul_agreement() {
         assert_eq!(
             finney512::double_mul_vartime(&lam, &g, &lam),
             finney512::mul_base_ct(&(lam + lam))
+        );
+        assert_eq!(
+            finney512::double_mul_affine_vartime(&multi, &finney512::GENERATOR, &multi),
+            finney512::mul_base_ct(&(multi + multi))
+        );
+        assert_eq!(
+            finney512::double_mul_affine_vartime(&multi, &finney512::GENERATOR, &(-multi)),
+            finney512::ProjectivePoint::IDENTITY
+        );
+        assert_eq!(
+            finney512::double_mul_affine_vartime(&multi, &finney512::AffinePoint::IDENTITY, &lam),
+            finney512::mul_base_ct(&lam)
         );
     }
 }

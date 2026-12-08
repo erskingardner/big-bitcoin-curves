@@ -29,8 +29,9 @@
 | `group/mul_base_ct` (`k · G`) | `122.47 µs` | `94.72 µs` | **−22.7%** |
 | `group/mul_ct_glv` (`k · P`, 2-stream GLV) | `211.01 µs` | `176.08 µs` | **−16.6%** |
 | `group/mul_ct_no_glv` (`P * k`, 1-stream) | `305.76 µs` | `229.39 µs` | **−25.0%** |
-| `group/mul_vartime` (`P.mul_vartime(&k)`) | `271.88 µs` | `202.83 µs` | **−25.4%** |
-| `group/double_mul_vartime` (`a · P + b · G`) | `245.35 µs` | `198.75 µs` | **−19.0%** |
+| `group/mul_vartime` (`P.mul_vartime(&k)`) | `276.01 µs` | `203.47 µs` | **−26.3%** |
+| `group/double_mul_vartime` (`a · P + b · G`, projective `P`) | `182.90 µs` | `158.28 µs` | **−13.5%** |
+| `group/double_mul_affine_vartime` (`a · P_aff + b · G`, affine `P`) | `175.95 µs` | `139.17 µs` | **−20.9%** |
 
 ---
 
@@ -48,8 +49,9 @@
 | `group/mul_base_ct` (`k · G`) | `243.68 µs` | `184.97 µs` | **−24.1%** |
 | `group/mul_ct_glv` (`k · P`, 2-stream GLV) | `415.53 µs` | `337.82 µs` | **−18.7%** |
 | `group/mul_ct_no_glv` (`P * k`, 1-stream) | `613.35 µs` | `453.58 µs` | **−26.0%** |
-| `group/mul_vartime` (`P.mul_vartime(&k)`) | `556.11 µs` | `412.80 µs` | **−25.8%** |
-| `group/double_mul_vartime` (`a · P + b · G`) | `493.62 µs` | `393.10 µs` | **−20.4%** |
+| `group/mul_vartime` (`P.mul_vartime(&k)`) | `563.65 µs` | `406.16 µs` | **−27.9%** |
+| `group/double_mul_vartime` (`a · P + b · G`, projective `P`) | `364.80 µs` | `314.01 µs` | **−13.9%** |
+| `group/double_mul_affine_vartime` (`a · P_aff + b · G`, affine `P`) | `352.23 µs` | `277.76 µs` | **−21.1%** |
 
 ---
 
@@ -58,6 +60,6 @@
 1. **`fiat` vs `bigint` trade-off:** Unrolled `fiat-crypto` `word-by-word-montgomery` multiplication and squaring outperform generic `crypto-bigint` Montgomery loops by **14%–26%**, carrying directly into **17%–26% faster** scalar multiplications across both curves. Conversely, `crypto-bigint` inversion is **3.1×–3.8× faster** than `primefield::fiat_monty_field_arithmetic!`'s `invert`, because `crypto-bigint` batches 62 `divsteps` into word-sized `2×2` transition matrices (`jumpdivsteps`), whereas `fiat_monty_field_arithmetic!` executes `1,110` / `1,479` full multi-limb `fiat_*_divstep` iterations one step at a time.
 2. **GLV Speedups:**
    - Constant-time `mul_ct` (`2`-stream GLV) cuts single-stream constant-time variable-base multiplication from `305.8 µs → 211.0 µs` (`bigint`, **1.45×**) and `229.4 µs → 176.1 µs` (`fiat`, **1.30×**) on Finney-384, and from `613.4 µs → 415.5 µs` (`bigint`, **1.48×**) and `453.6 µs → 337.8 µs` (`fiat`, **1.34×**) on Finney-512 (note `endomorphism_projective` pays one CT affine normalization `invert`, which costs `19 µs` / `37 µs` under `fiat`).
-   - Variable-time `double_mul_vartime` (`a · P + b · G` via 4-stream GLV + width-5 w-NAF + Strauss) computes a **two-point linear combination faster than a single non-GLV `P.mul_vartime(&k)`** (`198.8 µs` vs `202.8 µs` on Finney-384 `fiat`; `393.1 µs` vs `412.8 µs` on Finney-512 `fiat`).
-3. **512-bit / 384-bit Scaling Ratio:** Under `fiat`, Finney-512 costs **1.95×** Finney-384 for `mul_base_ct` (`185.0 µs` vs `94.7 µs`), **1.92×** for `mul_ct_glv` (`337.8 µs` vs `176.1 µs`), and **1.98×** for `double_mul_vartime` (`393.1 µs` vs `198.8 µs`).
-4. **Next-Phase Optimization Headroom:** In this phase all curve group additions route through `primeorder::ProjectivePoint`'s complete homogeneous RCB formulas (`12M` addition, `9M` doubling) and generic saturated Montgomery field arithmetic (`word-by-word-montgomery`). Specializing pseudo-Mersenne `2^k − c` reduction and using Jacobian coordinates (`2M + 5S` doubling, `7M + 4S` mixed addition with batch-normalized odd tables) solely inside `double_mul_vartime` can substantially lower verification latency in a future optimization pass.
+   - Variable-time `double_mul_affine_vartime` (`a · P_aff + b · G` via 4-stream GLV + width-5 w-NAF + compile-time `G`/`φ(G)` affine odd tables + 1-inversion batch-normalized `P`/`φ(P)` affine odd tables + `2M + 5S` / `8M + 3S` Jacobian Strauss doubling) computes a **two-point linear combination 1.46× faster than a single non-GLV `P.mul_vartime(&k)`** (`139.2 µs` vs `203.5 µs` on Finney-384 `fiat`; `277.8 µs` vs `406.2 µs` on Finney-512 `fiat`), cutting the earlier complete-RCB projective verification loop (`198.8 µs` / `393.1 µs`) by **30%**. When `P` starts unnormalized (`double_mul_vartime`), `p.to_affine()` adds one base-field normalization (`158.3 µs` / `314.0 µs` on `fiat`; `182.9 µs` / `364.8 µs` on `bigint`).
+3. **512-bit / 384-bit Scaling Ratio:** Under `fiat`, Finney-512 costs **1.95×** Finney-384 for `mul_base_ct` (`185.0 µs` vs `94.7 µs`), **1.92×** for `mul_ct_glv` (`337.8 µs` vs `176.1 µs`), and **2.00×** for `double_mul_affine_vartime` (`277.8 µs` vs `139.2 µs`).
+4. **Further Optimization Headroom:** All field arithmetic remains 100% safe portable Montgomery arithmetic (`#![forbid(unsafe_code)]`, `word-by-word-montgomery`). Specializing pseudo-Mersenne `2^k − c` reduction for `F_p` and comparing `X == r · Z²` directly in `VartimeJac` before the final inversion during Phase 2 Schnorr verification (see [`docs/SCHNORR_DESIGN.md`](SCHNORR_DESIGN.md)) can reduce verification latency even further.

@@ -79,8 +79,9 @@ fn mul_shift_575_round(k: &U384, g: &U384) -> Scalar {
     let (_lo, hi) = k.widening_mul(g);
     // Shift amounts 191 and 190 are compile-time constants -> branchless word/bit shifts.
     let q = hi.shr_vartime(191);
-    let round_bit = hi.shr_vartime(190).as_words()[0] & 1;
-    Scalar::from_uint_unchecked(q.wrapping_add(&U384::from_u64(round_bit)))
+    #[allow(clippy::cast_possible_truncation)]
+    let round_bit = (hi.shr_vartime(190).as_words()[0] & 1) as u8;
+    Scalar::from_uint_unchecked(q.wrapping_add(&U384::from_u8(round_bit)))
 }
 
 /// Decompose `k` into `(r1, r2)` in `F_n` such that `r1 + r2 * lambda == k (mod n)`

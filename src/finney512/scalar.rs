@@ -12,7 +12,7 @@ use elliptic_curve::{
     subtle::{Choice, ConditionallySelectable, ConstantTimeEq as _, ConstantTimeGreater, CtOption},
 };
 
-#[cfg(finneycurves_backend = "fiat")]
+#[cfg(all(finneycurves_backend = "fiat", target_pointer_width = "64"))]
 use crate::fiat::fn512_64::*;
 
 primefield::monty_field_params! {
@@ -31,14 +31,14 @@ primefield::monty_field_element! {
     doc: "Element of the Finney-512 scalar field `F_n`."
 }
 
-#[cfg(not(finneycurves_backend = "fiat"))]
+#[cfg(not(all(finneycurves_backend = "fiat", target_pointer_width = "64")))]
 primefield::monty_field_arithmetic! {
     name: Scalar,
     params: ScalarParams,
     uint: U512
 }
 
-#[cfg(finneycurves_backend = "fiat")]
+#[cfg(all(finneycurves_backend = "fiat", target_pointer_width = "64"))]
 primefield::fiat_monty_field_arithmetic! {
     name: Scalar,
     params: ScalarParams,
@@ -127,10 +127,16 @@ impl ReduceNonZero<FieldBytes> for Scalar {
 
 #[cfg(test)]
 mod tests {
-    use super::{Scalar, ScalarParams, U512};
+    #[cfg(target_pointer_width = "64")]
+    use super::ScalarParams;
+    use super::{Scalar, U512};
+    #[cfg(target_pointer_width = "64")]
     use crate::fiat::fn512_64::*;
+    #[cfg(target_pointer_width = "64")]
     use elliptic_curve::ff::PrimeField as _;
+    #[cfg(target_pointer_width = "64")]
     use proptest::prelude::*;
+    #[cfg(target_pointer_width = "64")]
     use subtle::{Choice, ConstantTimeEq, CtOption};
 
     primefield::test_primefield!(Scalar, U512);

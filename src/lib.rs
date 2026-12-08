@@ -32,6 +32,8 @@
 
 #![no_std]
 #![forbid(unsafe_code)]
+// Compile-time Jacobian generation of L1-resident basepoint tables exceeds 2M Miri steps on 32-bit limbs.
+#![allow(long_running_const_eval)]
 
 mod curve_ops;
 #[cfg(any(finneycurves_backend = "fiat", test))]

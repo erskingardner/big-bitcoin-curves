@@ -4,11 +4,14 @@ Every external document, paper, standard, or tool consulted during the design an
 
 ## Parameter Sources (Documentation Only — No Code Consulted)
 
-1. **`roasbeef/finneycurves` parameter documentation** (`github.com/roasbeef/finneycurves`, commit `41a059df945280752bc9578a394bfcdfa5e3d534`, 2026-12-06):
+1. **`roasbeef/finneycurves` parameter & wiki documentation** (`github.com/roasbeef/finneycurves`, commit `41a059df945280752bc9578a394bfcdfa5e3d534`, 2026-12-06):
    - `README.md`
    - `docs/wiki/curves/secp384k1.md`
    - `docs/wiki/curves/secp512k1-candidate.md`
-   - *Scope:* Consulted strictly to confirm published curve constants (`p`, `n`, `b`, `Gx`, `Gy`, `beta`, `lambda`) and high-level curve properties (twist cofactor 3, `j = 0` twist warning). No Go or Lean source files were read.
+   - `docs/wiki/implementation/schnorr.md` (Phase 2 Schnorr design survey in `docs/SCHNORR_DESIGN.md`)
+   - `docs/wiki/implementation/secp512k1-package.md` (Phase 2 Finney-512 Schnorr tag survey in `docs/SCHNORR_DESIGN.md`)
+   - `docs/wiki/open-questions.md` (Phase 2 interoperability & `dudect` survey in `docs/SCHNORR_DESIGN.md`)
+   - *Scope:* Consulted strictly to confirm published curve constants (`p`, `n`, `b`, `Gx`, `Gy`, `beta`, `lambda`), high-level curve properties (twist cofactor 3, `j = 0` twist warning), and Phase 2 Schnorr specification metadata (`SHA-384` / `SHA-512` tagged-hash names and wire widths). No Go or Lean source files were read.
 
 ## Formal Synthesis Tooling
 
@@ -59,5 +62,5 @@ Every external document, paper, standard, or tool consulted during the design an
     - O. Reparaz, J. Balasch, and I. Verbauwhede, *"dude, is my code constant time?"*, Design, Automation & Test in Europe (DATE 2017), pp. 1697–1702 (`https://eprint.iacr.org/2016/1123`).
     - Arm Architecture Reference Manual for A-profile architecture, `FEAT_DIT` (`PSTATE.DIT` Data Independent Timing bit, ARMv8.4-A), disabling data-value-dependent execution fast-paths on zero operands.
 
-13. **Curve Parameter Comparison Documentation (`callebtc/secp384k1`)**:
-    - `callebtc/secp384k1` (`https://github.com/callebtc/secp384k1`, `README.md`, `doc/secp384k1_migration_plan.md`) and `roasbeef/finneycurves` (`docs/wiki/curves/smallest-c.md`, `docs/wiki/concepts/selection-rules.md`): consulted strictly for curve-parameter selection rule comparison (`c = 25,454,517, b = 10` vs `c = 225,114,369, b = 7`). No C or Go arithmetic code was copied.
+13. **Curve Parameter & 384-Bit Schnorr Scaling Comparison Documentation (`callebtc/secp384k1`)**:
+    - `callebtc/secp384k1` (`https://github.com/callebtc/secp384k1`, `README.md`, `doc/secp384k1_migration_plan.md`) and `roasbeef/finneycurves` (`docs/wiki/curves/smallest-c.md`, `docs/wiki/concepts/selection-rules.md`): consulted strictly for curve-parameter selection rule comparison (`c = 25,454,517, b = 10` vs `c = 225,114,369, b = 7`) and 384-bit BIP-340 tagged-hash conventions (`docs/SCHNORR_DESIGN.md`). No C or Go arithmetic code was copied.

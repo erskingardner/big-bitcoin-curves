@@ -42,6 +42,7 @@ fn bench_finney384(c: &mut Criterion) {
     .unwrap();
     let sc_b = finney384::LAMBDA + sc_a;
     let pt_p = finney384::mul_base_ct(&sc_a);
+    let pt_p_aff = pt_p.to_affine();
 
     group.bench_function("field/mul", |b| {
         b.iter(|| black_box(fe_a) * black_box(fe_b));
@@ -83,6 +84,15 @@ fn bench_finney384(c: &mut Criterion) {
             finney384::double_mul_vartime(black_box(&sc_a), black_box(&pt_p), black_box(&sc_b))
         });
     });
+    group.bench_function("group/double_mul_affine_vartime", |b| {
+        b.iter(|| {
+            finney384::double_mul_affine_vartime(
+                black_box(&sc_a),
+                black_box(&pt_p_aff),
+                black_box(&sc_b),
+            )
+        });
+    });
 
     group.finish();
 }
@@ -110,6 +120,7 @@ fn bench_finney512(c: &mut Criterion) {
     .unwrap();
     let sc_b = finney512::LAMBDA + sc_a;
     let pt_p = finney512::mul_base_ct(&sc_a);
+    let pt_p_aff = pt_p.to_affine();
 
     group.bench_function("field/mul", |b| {
         b.iter(|| black_box(fe_a) * black_box(fe_b));
@@ -149,6 +160,15 @@ fn bench_finney512(c: &mut Criterion) {
     group.bench_function("group/double_mul_vartime", |b| {
         b.iter(|| {
             finney512::double_mul_vartime(black_box(&sc_a), black_box(&pt_p), black_box(&sc_b))
+        });
+    });
+    group.bench_function("group/double_mul_affine_vartime", |b| {
+        b.iter(|| {
+            finney512::double_mul_affine_vartime(
+                black_box(&sc_a),
+                black_box(&pt_p_aff),
+                black_box(&sc_b),
+            )
         });
     });
 

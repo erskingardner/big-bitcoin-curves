@@ -78,8 +78,9 @@ const G2: U512 = U512::from_be_hex(
 fn mul_shift_768_round(k: &U512, g: &U512) -> Scalar {
     let (_lo, hi) = k.widening_mul(g);
     let q = hi.shr_vartime(256);
-    let round_bit = hi.shr_vartime(255).as_words()[0] & 1;
-    Scalar::from_uint_unchecked(q.wrapping_add(&U512::from_u64(round_bit)))
+    #[allow(clippy::cast_possible_truncation)]
+    let round_bit = (hi.shr_vartime(255).as_words()[0] & 1) as u8;
+    Scalar::from_uint_unchecked(q.wrapping_add(&U512::from_u8(round_bit)))
 }
 
 /// Decompose `k` into `(r1, r2)` in `F_n` such that `r1 + r2 * lambda == k (mod n)`
