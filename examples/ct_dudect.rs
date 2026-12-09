@@ -95,18 +95,37 @@ impl WelchTest {
         self.m2[class] += delta * delta2;
     }
 
-    fn t_value(&self) -> f64 {
+    fn t_value(&self) -> Option<f64> {
         if self.n[0] < 30 || self.n[1] < 30 {
-            return 0.0;
+            return None;
         }
         let var0 = self.m2[0] / ((self.n[0] - 1) as f64);
         let var1 = self.m2[1] / ((self.n[1] - 1) as f64);
         let denom = (var0 / (self.n[0] as f64) + var1 / (self.n[1] as f64)).sqrt();
-        if denom == 0.0 {
-            0.0
+        let delta = self.mean[0] - self.mean[1];
+        if denom == 0.0 && delta == 0.0 {
+            Some(0.0)
         } else {
-            (self.mean[0] - self.mean[1]) / denom
+            // Distinct constant classes give a signed infinity and cross every threshold.
+            Some(delta / denom)
         }
+    }
+}
+
+struct Scores {
+    raw: f64,
+    max_abs: f64,
+}
+
+impl Scores {
+    fn from_classes(tests: &[WelchTest; NUM_TESTS]) -> Option<Self> {
+        let raw = tests[0].t_value()?;
+        let max_abs = tests[1..]
+            .iter()
+            .filter_map(WelchTest::t_value)
+            .map(f64::abs)
+            .fold(raw.abs(), f64::max);
+        Some(Self { raw, max_abs })
     }
 }
 
@@ -116,8 +135,26 @@ struct DudectResult {
     attempts: usize,
     mean0_ns: f64,
     mean1_ns: f64,
-    uncropped_t: f64,
-    max_abs_t: f64,
+    scores: Option<Scores>,
+}
+
+impl DudectResult {
+    fn passed(&self) -> bool {
+        self.scores
+            .as_ref()
+            .is_some_and(|s| s.max_abs <= T_THRESHOLD_PASS)
+    }
+
+    fn report(&self, status: &str) {
+        let (raw, max_abs) = self.scores.as_ref().map_or_else(
+            || ("n/a".to_string(), "n/a".to_string()),
+            |s| (format!("{:+.2}", s.raw), format!("{:.2}", s.max_abs)),
+        );
+        println!(
+            "{:<48} {:>8} {:>11.1} {:>11.1} {:>9} {:>9}  {status}",
+            self.name, self.trials, self.mean0_ns, self.mean1_ns, raw, max_abs
+        );
+    }
 }
 
 fn compute_percentiles(samples: &mut [f64]) -> [f64; NUM_PERCENTILES] {
@@ -142,12 +179,23 @@ fn run_dudect_pool<T, F>(
     seed: u64,
     pool0: &[T; POOL_LEN],
     pool1: &[T; POOL_LEN],
-    mut op: F,
+    op: F,
 ) -> DudectResult
 where
     T: Copy,
     F: FnMut(T),
 {
+    run_with_setup(name, trials, seed, [pool0, pool1], |input, _| input, op)
+}
+
+fn run_with_setup<T: Copy, U>(
+    name: &'static str,
+    trials: usize,
+    seed: u64,
+    pools: [&[T; POOL_LEN]; 2],
+    mut prepare: impl FnMut(T, &mut Rng) -> U,
+    mut op: impl FnMut(U),
+) -> DudectResult {
     let retries = RETRIES.load(Ordering::Relaxed);
     let mut attempt = 0usize;
     loop {
@@ -155,12 +203,12 @@ where
             name,
             trials << attempt,
             seed.wrapping_add(0x1000 * attempt as u64),
-            pool0,
-            pool1,
+            pools,
+            &mut prepare,
             &mut op,
         );
         res.attempts = attempt + 1;
-        if res.max_abs_t <= T_THRESHOLD_PASS || attempt >= retries {
+        if res.passed() || attempt >= retries {
             return res;
         }
         attempt += 1;
@@ -169,32 +217,30 @@ where
 
 /// Pure `dudect` runner: selects `inp = class_pools[class][idx]` *before* `Instant::now()`,
 /// passes `black_box(inp)` to `op` with zero class branching inside the timed region.
-fn measure_dudect_pool<T, F>(
+fn measure_dudect_pool<T: Copy, U>(
     name: &'static str,
     trials: usize,
     seed: u64,
-    pool0: &[T; POOL_LEN],
-    pool1: &[T; POOL_LEN],
-    mut op: F,
-) -> DudectResult
-where
-    T: Copy,
-    F: FnMut(T),
-{
-    let pools = [pool0, pool1];
-    let mut rng = Rng::new(seed);
+    pools: [&[T; POOL_LEN]; 2],
+    mut prepare: impl FnMut(T, &mut Rng) -> U,
+    mut op: impl FnMut(U),
+) -> DudectResult {
+    let mut classes = Rng::new(seed);
+    let mut inputs = Rng::new(!seed);
+    let mut sample = || {
+        let r = classes.next_u64();
+        let class = (r & 1) as usize;
+        let idx = ((r >> 8) as usize) & (POOL_LEN - 1);
+        let inp = black_box(prepare(pools[class][idx], &mut inputs));
+        let t0 = Instant::now();
+        op(inp);
+        (class, t0.elapsed().as_nanos() as f64)
+    };
     let warmup = (trials / 4).clamp(500, 4_000);
     let mut calib = Vec::with_capacity(warmup);
 
     for _ in 0..warmup {
-        let r = rng.next_u64();
-        let class = (r & 1) as usize;
-        let idx = ((r >> 8) as usize) & (POOL_LEN - 1);
-        let inp = black_box(pools[class][idx]);
-
-        let t0 = Instant::now();
-        op(inp);
-        let dt = t0.elapsed().as_nanos() as f64;
+        let (_, dt) = sample();
         calib.push(dt);
     }
 
@@ -202,14 +248,7 @@ where
     let mut tests = [WelchTest::default(); NUM_TESTS];
 
     for _ in 0..trials {
-        let r = rng.next_u64();
-        let class = (r & 1) as usize;
-        let idx = ((r >> 8) as usize) & (POOL_LEN - 1);
-        let inp = black_box(pools[class][idx]);
-
-        let t0 = Instant::now();
-        op(inp);
-        let dt = t0.elapsed().as_nanos() as f64;
+        let (class, dt) = sample();
 
         tests[0].push(class, dt);
         for i in 0..NUM_PERCENTILES {
@@ -219,23 +258,13 @@ where
         }
     }
 
-    let uncropped_t = tests[0].t_value();
-    let mut max_abs_t = uncropped_t.abs();
-    for t in &tests[1..] {
-        let v = t.t_value().abs();
-        if v > max_abs_t {
-            max_abs_t = v;
-        }
-    }
-
     DudectResult {
         name,
         trials,
         attempts: 1,
         mean0_ns: tests[0].mean[0],
         mean1_ns: tests[0].mean[1],
-        uncropped_t,
-        max_abs_t,
+        scores: Scores::from_classes(&tests),
     }
 }
 
@@ -292,26 +321,32 @@ fn parse_args() -> (usize, bool, bool) {
 
 #[cfg(target_arch = "aarch64")]
 fn set_arm64_dit(enable: bool) -> &'static str {
-    if enable {
-        // ARMv8.4-A Data Independent Timing (`PSTATE.DIT = 1`), disabling Apple M3/M4
-        // zero-operand hardware multiplier / execution fast-paths.
-        // Note: the `finneycurves` library crate itself remains `#![forbid(unsafe_code)]`.
-        unsafe {
-            let dit_bit: u64 = 1 << 24;
-            let readback: u64;
+    if !std::arch::is_aarch64_feature_detected!("dit") {
+        assert!(
+            !enable,
+            "--enable-dit requested but FEAT_DIT is unavailable"
+        );
+        return "unavailable";
+    }
+    let readback: u64;
+    // SAFETY: the OS reports FEAT_DIT. Both instructions access only this thread's PSTATE.
+    unsafe {
+        if enable {
             core::arch::asm!(
                 "msr s3_3_c4_c2_5, {val}",
                 "isb",
-                "mrs {out}, s3_3_c4_c2_5",
-                val = in(reg) dit_bit,
-                out = out(reg) readback,
+                val = in(reg) 1u64 << 24,
                 options(nomem, nostack),
             );
-            assert_eq!((readback >> 24) & 1, 1, "failed to set ARM64 PSTATE.DIT");
         }
+        core::arch::asm!("mrs {out}, s3_3_c4_c2_5", out = out(reg) readback, options(nomem, nostack));
+    }
+    let active = readback & (1 << 24) != 0;
+    assert!(!enable || active, "failed to set ARM64 PSTATE.DIT");
+    if active {
         "ON (PSTATE.DIT=1)"
     } else {
-        "OFF (OS default PSTATE.DIT=0)"
+        "OFF (PSTATE.DIT=0)"
     }
 }
 
@@ -319,6 +354,99 @@ fn set_arm64_dit(enable: bool) -> &'static str {
 fn set_arm64_dit(_enable: bool) -> &'static str {
     "N/A (non-aarch64)"
 }
+
+// Each partial signing measurement consumes a fresh SecNonce. Its generation, the public
+// key list and session setup stay outside the measured interval. Fresh auxiliary bytes keep
+// EllSwift rejection sampling from repeatedly timing a fixed set of rejection counts.
+macro_rules! protocol_timings {
+    ($name:ident, $curve:ident, $width:literal, $encoded:literal) => {
+        fn $name(
+            trials: usize,
+            seed: u64,
+            small: &[$curve::NonZeroScalar; POOL_LEN],
+            random: &[$curve::NonZeroScalar; POOL_LEN],
+        ) -> [DudectResult; 4] {
+            use $curve::{
+                ellswift::EllSwiftPubKey,
+                musig2::{KeyAggContext, Session, nonce_agg, nonce_gen_internal},
+            };
+            let peer = EllSwiftPubKey::from_bytes([0x42; $encoded]);
+            let keys = |pool: &[$curve::NonZeroScalar; POOL_LEN]| {
+                pool.map(|key| {
+                    let sk: [u8; $width] = key.to_bytes().into();
+                    let pk = $curve::encode_compressed(&$curve::mul_base_ct_affine(&key)).unwrap();
+                    let ctx = KeyAggContext::new(&[pk]).unwrap();
+                    (sk, pk, ctx)
+                })
+            };
+            let small_keys = keys(small);
+            let random_keys = keys(random);
+            let keys = [&small_keys, &random_keys];
+            let aux = |rng: &mut Rng| {
+                let mut bytes = [0; $width];
+                rng.fill_bytes(&mut bytes);
+                bytes
+            };
+            const MSG: &[u8] = b"dudect MuSig2";
+            [
+                run_dudect_pool(
+                    concat!(stringify!($curve), "::ellswift::ecdh_xonly_raw"),
+                    trials,
+                    seed,
+                    small,
+                    random,
+                    |key| {
+                        black_box($curve::ellswift::ecdh_xonly_raw(&peer, &key));
+                    },
+                ),
+                run_with_setup(
+                    concat!(
+                        stringify!($curve),
+                        "::ellswift::create_from_secret_with_aux"
+                    ),
+                    trials,
+                    seed + 1,
+                    [small, random],
+                    |key, rng| (key, aux(rng)),
+                    |(key, aux)| {
+                        black_box(EllSwiftPubKey::create_from_secret_with_aux(&key, &aux));
+                    },
+                ),
+                run_with_setup(
+                    concat!(stringify!($curve), "::musig2::nonce_gen_internal"),
+                    trials,
+                    seed + 2,
+                    keys,
+                    |(sk, pk, _), rng| (sk, pk, aux(rng)),
+                    |(sk, pk, rand)| {
+                        black_box(
+                            nonce_gen_internal(&rand, Some(&sk), &pk, None, Some(MSG), None)
+                                .unwrap(),
+                        );
+                    },
+                ),
+                run_with_setup(
+                    concat!(stringify!($curve), "::musig2::Session::sign"),
+                    trials,
+                    seed + 3,
+                    keys,
+                    |(sk, pk, ctx), rng| {
+                        let (sec, public) =
+                            nonce_gen_internal(&aux(rng), Some(&sk), &pk, None, Some(MSG), None)
+                                .unwrap();
+                        let session = Session::new(ctx, &nonce_agg(&[public]).unwrap(), MSG);
+                        (sk, pk, session, sec)
+                    },
+                    |(sk, pk, session, sec)| {
+                        black_box(session.sign(sec, &sk, &[pk]).unwrap());
+                    },
+                ),
+            ]
+        }
+    };
+}
+protocol_timings!(protocols384, finney384, 48, 96);
+protocol_timings!(protocols512, finney512, 64, 128);
 
 #[allow(clippy::too_many_lines)]
 fn main() {
@@ -549,6 +677,7 @@ fn main() {
         .unwrap();
     }
     let pt384_aff = pt384.to_affine();
+    let pt512_aff = pt512.to_affine();
     let aux384_fixed = [0x3cu8; 48];
     let aux512_fixed = [0x3cu8; 64];
 
@@ -560,8 +689,8 @@ fn main() {
             "CONTROL_VARTIME finney384::double_mul_vartime",
             ec_trials,
             101,
-            &sc384_vt_sparse,
-            &sc384_rand,
+            [&sc384_vt_sparse, &sc384_rand],
+            |k, _| k,
             |k| {
                 black_box(finney384::double_mul_vartime(&k, black_box(&pt384), &k));
             },
@@ -570,8 +699,8 @@ fn main() {
             "CONTROL_VARTIME finney512::double_mul_vartime",
             ec_trials,
             102,
-            &sc512_vt_sparse,
-            &sc512_rand,
+            [&sc512_vt_sparse, &sc512_rand],
+            |k, _| k,
             |k| {
                 black_box(finney512::double_mul_vartime(&k, black_box(&pt512), &k));
             },
@@ -580,24 +709,20 @@ fn main() {
 
     let mut control_failed = false;
     for res in &controls {
-        let ok = res.max_abs_t >= T_THRESHOLD_CONTROL_LEAK;
+        let ok = res
+            .scores
+            .as_ref()
+            .is_some_and(|s| s.max_abs >= T_THRESHOLD_CONTROL_LEAK);
         if !ok {
             control_failed = true;
         }
-        println!(
-            "{:<48} {:>8} {:>11.1} {:>11.1} {:>+9.2} {:>9.2}  {}",
-            res.name,
-            res.trials,
-            res.mean0_ns,
-            res.mean1_ns,
-            res.uncropped_t,
-            res.max_abs_t,
-            if ok {
-                "LEAK_DETECTED (expected)"
-            } else {
-                "FAIL (control missed leak!)"
-            }
-        );
+        res.report(if res.scores.is_none() {
+            "INCONCLUSIVE (insufficient samples)"
+        } else if ok {
+            "LEAK_DETECTED (expected)"
+        } else {
+            "FAIL (control missed leak!)"
+        });
     }
 
     println!("{}", "-".repeat(110));
@@ -605,7 +730,7 @@ fn main() {
     // -------------------------------------------------------------------------
     // 2. Constant-time target operations (zero class branching inside timed op)
     // -------------------------------------------------------------------------
-    let ct_results = [
+    let mut ct_results = vec![
         // --- Finney-384 ---
         run_dudect_pool(
             "finney384::field::mul (x32 chain, small vs rand)",
@@ -925,29 +1050,36 @@ fn main() {
                 );
             },
         ),
+        run_dudect_pool(
+            "finney512::ecdh::diffie_hellman (small vs rand)",
+            ec_trials,
+            407,
+            &nz512_small,
+            &nz512_rand,
+            |nz| {
+                black_box(finney512::ecdh::diffie_hellman(&nz, black_box(&pt512_aff)));
+            },
+        ),
     ];
+    ct_results.extend(protocols384(ec_trials, 410, &nz384_small, &nz384_rand));
+    ct_results.extend(protocols512(ec_trials, 420, &nz512_small, &nz512_rand));
 
     let mut warn_count = 0usize;
     for res in &ct_results {
-        let ok = res.max_abs_t <= T_THRESHOLD_PASS;
+        let ok = res.passed();
         if !ok {
             warn_count += 1;
         }
-        println!(
-            "{:<48} {:>8} {:>11.1} {:>11.1} {:>+9.2} {:>9.2}  {}",
-            res.name,
-            res.trials,
-            res.mean0_ns,
-            res.mean1_ns,
-            res.uncropped_t,
-            res.max_abs_t,
+        res.report(if res.scores.is_none() {
+            "INCONCLUSIVE (insufficient samples)"
+        } else {
             match (ok, res.attempts) {
                 (true, 1) => "PASS (<= 4.50)",
                 (true, _) => "PASS (<= 4.50 on re-measurement)",
                 (false, 1) => "WARN (> 4.50)",
                 (false, _) => "WARN (> 4.50 in every measurement)",
             }
-        );
+        });
     }
 
     println!("{}", "-".repeat(110));
@@ -966,5 +1098,40 @@ fn main() {
     );
     if strict && warn_count > 0 {
         std::process::exit(1);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn welch_distinguishes_under_sampled_and_constant_classes() {
+        let mut equal = WelchTest::default();
+        let mut separated = WelchTest::default();
+        for _ in 0..30 {
+            equal.push(0, 10.0);
+            equal.push(1, 10.0);
+            separated.push(0, 10.0);
+            separated.push(1, 20.0);
+        }
+        assert_eq!(separated.t_value(), Some(f64::NEG_INFINITY));
+        assert_eq!(equal.t_value(), Some(0.0));
+
+        let mut classes = [WelchTest::default(); NUM_TESTS];
+        for _ in 0..29 {
+            classes[0].push(0, 10.0);
+        }
+        for _ in 0..30 {
+            classes[0].push(1, 10.0);
+        }
+        assert!(Scores::from_classes(&classes).is_none());
+        classes[0].push(0, 10.0);
+        assert_eq!(Scores::from_classes(&classes).unwrap().max_abs, 0.0);
+        classes[1] = separated;
+        assert_eq!(
+            Scores::from_classes(&classes).unwrap().max_abs,
+            f64::INFINITY
+        );
     }
 }

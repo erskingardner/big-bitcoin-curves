@@ -23,6 +23,7 @@ required-features = ["schnorr", "ecdh", "ellswift", "musig2"]
 
 [[example]]
 name = "ct_dudect"
+test = true
 required-features = ["schnorr", "ecdh", "ellswift", "musig2"]
 
 [features]
@@ -47,9 +48,16 @@ subtle = { version = "2.6.1", default-features = false }
 zeroize = { version = "1.9.2", default-features = false }
 
 [dev-dependencies]
-criterion = "0.7"
 num-bigint = "0.4"
+
+[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]
+criterion = "0.7"
 proptest = "1.11"
+
+# WASI tests run on one thread and cannot fork child processes.
+[target.'cfg(target_family = "wasm")'.dev-dependencies]
+criterion = { version = "0.7", default-features = false, features = ["cargo_bench_support"] }
+proptest = { version = "1.11", default-features = false, features = ["std", "bit-set"] }
 
 [lints.rust.unexpected_cfgs]
 level = "warn"

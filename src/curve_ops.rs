@@ -594,14 +594,14 @@ macro_rules! impl_curve_ops {
                     }
                 }
 
-                /// Normalize to [`ProjectivePoint`] using a single variable-time field inversion.
+                /// Normalize public Jacobian coordinates with one variable-time inversion.
                 #[inline]
-                pub(crate) fn to_projective(self) -> ProjectivePoint {
+                pub(crate) fn to_affine(self) -> AffinePoint {
                     if self.infinity {
-                        return ProjectivePoint::IDENTITY;
+                        return AffinePoint::IDENTITY;
                     }
                     let Some(z_inv) = self.z.invert_vartime_fast().into_option() else {
-                        return ProjectivePoint::IDENTITY;
+                        return AffinePoint::IDENTITY;
                     };
                     let z_inv2 = z_inv.square();
                     let z_inv3 = z_inv2 * z_inv;
@@ -609,7 +609,12 @@ macro_rules! impl_curve_ops {
                     let ay = self.y * z_inv3;
                     AffinePoint::from_coordinates(&ax.to_bytes(), &ay.to_bytes())
                         .into_option()
-                        .map_or(ProjectivePoint::IDENTITY, ProjectivePoint::from)
+                        .unwrap_or(AffinePoint::IDENTITY)
+                }
+
+                #[inline]
+                pub(crate) fn to_projective(self) -> ProjectivePoint {
+                    self.to_affine().into()
                 }
             }
 
@@ -1223,8 +1228,7 @@ macro_rules! impl_curve_ops {
 
             /// Fast BIP-340-style Schnorr verification check on `R = minus_e * P + s * G`:
             /// checks `R != O` and `R.X == r * R.Z^2` directly in Jacobian coordinates *before*
-            /// inverting `R.Z` to check even `y` (rejecting invalid signatures with zero final
-            /// field inversions).
+            /// inverting `R.Z` to check even `y`. Infinity and x-coordinate mismatches skip the inversion.
             #[cfg(feature = "schnorr")]
             #[must_use]
             pub(crate) fn verify_schnorr_lincomb_vartime(
@@ -1310,6 +1314,33 @@ macro_rules! impl_curve_ops {
                 ) -> ProjectivePoint {
                     // `primeorder` convention: `a * G + b_scalar * b_point`.
                     double_mul_vartime(b_scalar, b_point, a)
+                }
+            }
+
+            /// Sum scalar multiples of points. Empty arrays and slices give the identity.
+            /// For nonempty inputs this uses the RustCrypto constant-time implementation.
+            #[must_use]
+            pub fn lincomb<T>(terms: &T) -> ProjectivePoint
+            where
+                T: AsRef<[(ProjectivePoint, Scalar)]> + ?Sized,
+                ProjectivePoint: elliptic_curve::ops::LinearCombination<T>,
+            {
+                if terms.as_ref().is_empty() {
+                    ProjectivePoint::IDENTITY
+                } else {
+                    <ProjectivePoint as elliptic_curve::ops::LinearCombination<T>>::lincomb(terms)
+                }
+            }
+
+            /// Encode a public finite point as SEC 1 compact (`0x05 || x`) if its y is the
+            /// smaller root. The identity has only the SEC 1 infinity encoding (`0x00`).
+            #[must_use]
+            pub fn encode_compact(point: &AffinePoint) -> Option<super::Sec1Point> {
+                use elliptic_curve::sec1::ToCompactSec1Point;
+                if bool::from(point.is_identity()) {
+                    None
+                } else {
+                    point.to_compact_encoded_point().into_option()
                 }
             }
 
@@ -1801,8 +1832,8 @@ macro_rules! impl_curve_ops {
 
         pub use ops_impl::{
             GlvBackend, decode_compressed, decode_xonly, double_mul_affine_vartime,
-            double_mul_vartime, encode_compressed, encode_xonly, mul_base_ct, mul_base_ct_affine,
-            mul_ct, mul_ct_affine,
+            double_mul_vartime, encode_compact, encode_compressed, encode_xonly, lincomb,
+            mul_base_ct, mul_base_ct_affine, mul_ct, mul_ct_affine,
         };
         #[allow(unused_imports)]
         pub(crate) use ops_impl::coord_fe;

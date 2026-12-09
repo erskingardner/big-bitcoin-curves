@@ -95,7 +95,7 @@ macro_rules! impl_ecdh {
         /// Compute ECDH with a caller-supplied KDF callback receiving `(x_bytes, y_bytes)` of
         /// `S = secret * public` (matching `libsecp256k1`'s custom ECDH hash hook).
         ///
-        /// The coordinate buffers handed to `kdf` are wiped after it returns.
+        /// Both coordinate buffers are wiped on return and during panic unwinding.
         pub fn diffie_hellman_custom<T, F>(
             secret: &super::NonZeroScalar,
             public: &super::AffinePoint,
@@ -104,26 +104,20 @@ macro_rules! impl_ecdh {
         where
             F: FnOnce(&[u8; $field_len], &[u8; $field_len]) -> T,
         {
-            use elliptic_curve::{point::AffineCoordinates, zeroize::Zeroize};
+            use elliptic_curve::{
+                point::AffineCoordinates,
+                zeroize::{Zeroize, Zeroizing},
+            };
 
             let (mut pt, ok) = shared_point(secret, public);
             if !bool::from(ok) {
                 pt.zeroize();
                 return None;
             }
-            let mut x_fb = pt.x();
-            let mut y_fb = pt.y();
+            let x = Zeroizing::new(pt.x());
+            let y = Zeroizing::new(pt.y());
             pt.zeroize();
-            let mut x = [0u8; $field_len];
-            let mut y = [0u8; $field_len];
-            x.copy_from_slice(x_fb.as_slice());
-            y.copy_from_slice(y_fb.as_slice());
-            x_fb.zeroize();
-            y_fb.zeroize();
-            let out = kdf(&x, &y);
-            x.zeroize();
-            y.zeroize();
-            Some(out)
+            Some(kdf(x.as_ref(), y.as_ref()))
         }
     };
 }

@@ -33,8 +33,9 @@
 //! the argument that every call meets the input bounds), the zero test and equality, the
 //! addition chains for inversion and square roots, the `bigint` backend, the scalar field
 //! outside `fiat`, point arithmetic, scalar multiplication, encodings, or any protocol.
-//! Those rest on tests, differential fuzzing against an arbitrary-precision oracle and
-//! cross-implementation vectors; see `docs/PROVENANCE.md`.
+//! Separate Lean checks cover the Rust GLV split's arithmetic model and the limb bounds
+//! between Solinas operations. The crate also uses differential testing and independent
+//! protocol vectors. See `verification/README.md` and `docs/PROVENANCE.md`.
 //!
 //! # Scalar multiplication
 //!
@@ -67,6 +68,11 @@
 //! `AffinePoint` level the identity (`0x00`). One key therefore has up to three byte
 //! encodings there. Do not use them where an encoding has to be unique (identifiers,
 //! deduplication, anything hashed or signed); the accepted set is pinned by tests.
+//!
+//! Use each curve's `encode_compact` for compact SEC 1 output and `lincomb` for a
+//! possibly empty sum. The underlying `primeorder` 0.14.0 compact trait can return
+//! `0x05 || 0` for the identity, and its optimized constant-time `lincomb` debug-asserts
+//! on an empty input. The Finney functions handle those cases before delegating.
 //!
 //! # Security Notice
 //!

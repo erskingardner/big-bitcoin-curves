@@ -645,7 +645,6 @@ macro_rules! impl_musig2 {
 
                 let r_sum =
                     lincomb_two_affine_vartime_jac(&Scalar::ONE, &aggnonce.r1, &b, &aggnonce.r2)
-                        .to_projective()
                         .to_affine();
 
                 // BIP-327 fallback: if `R_1 + b * R_2 == O`, substitute `R = G`.
@@ -801,7 +800,6 @@ macro_rules! impl_musig2 {
                     &self.b,
                     &pubnonce.r2,
                 )
-                .to_projective()
                 .to_affine();
                 if !self.r_has_even_y {
                     re_s = -re_s;
@@ -820,9 +818,9 @@ macro_rules! impl_musig2 {
                 bool::from(diff.to_affine().is_identity())
             }
 
-            /// Aggregate verified partial signatures into a final [`Signature`] (`BIP-327`
-            /// `PartialSigAgg`) that verifies under [`VerifyingKey::verify`] (and upstream Go
-            /// `roasbeef/finneycurves` `PublicKey.Verify`).
+            /// Sum canonical partial signatures to produce a final [`Signature`] (BIP-327
+            /// `PartialSigAgg`). Callers should verify each contribution with
+            /// [`Self::partial_sig_verify`], or verify the final signature with [`VerifyingKey::verify`].
             ///
             /// # Errors
             /// Returns [`MusigError`] if `partial_sigs` is empty or any partial signature scalar
