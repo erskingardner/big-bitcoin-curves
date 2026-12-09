@@ -6,8 +6,9 @@ What the crate claims about secret-dependent execution, which checks back the cl
 
 - **The claim.** Code that handles secret keys, nonces and shared secrets executes no branch and makes no memory access whose direction or address depends on those secrets. The exceptions are the *declassification points* listed in [§3](#3-declassification-points): places where a value that is public by design (a validity flag, a public key, a public nonce) is branched on although it was computed from a secret.
 - **Deterministic check: Valgrind memcheck.** [`scripts/ctgrind.sh`](../scripts/ctgrind.sh) runs the compiled library with its secret inputs marked *undefined*; memcheck then reports every conditional jump and every memory access that depends on them. This is the technique of libsecp256k1's `ctime_tests`. Result: **194 checks per backend, no report, on each of the three backends, for both `aarch64` and `x86_64` builds**, with all three positive controls reported. CI runs it for every backend on every change. ([§2](#2-the-valgrind-check))
-- **Statistical timing check.** The strict harness compares two input classes with Welch's t-test, including effects from operand-dependent instruction timing. On Apple M4 Max with DIT enabled, all 37 operations on each backend passed and both positive controls were detected. [Harness](../examples/ct_dudect.rs)
+- **Statistical timing check.** The strict harness compares two input classes with Welch's t-test, including effects from operand-dependent instruction timing. On Apple M4 Max with DIT enabled, all 37 operations on each backend passed and both positive controls were detected. CI runs it on macOS and Linux: as a gate on macOS, and as a report on Linux, where the result depends on the runner's CPU model ([§4](#where-the-measurement-gates-ci)). [Harness](../examples/ct_dudect.rs)
 - **Hardware caveat (Apple Silicon).** With `PSTATE.DIT` left at the operating-system default of `0`, the same binaries show a large, reproducible timing difference between small and random scalars in `split_scalar_glv` on the `solinas` and `bigint` backends. Memcheck finds no secret-dependent branch there, and the difference disappears when `PSTATE.DIT = 1` is set, with no change to the code. Callers that handle secrets on CPUs with `FEAT_DIT` should enable it; a `#![forbid(unsafe_code)]` library cannot. ([§4](#4-timing-measurements-dudect))
+- **Hardware caveat (AMD Zen 3 and Zen 4).** On GitHub's Linux runners with these CPUs, the `fiat` backend's field inversion takes measurably different time for small and for random operands (about 0.2% at most). On the Zen 5 and Intel runners the same inversion measures clean, and memcheck finds no secret-dependent branch in it. Single checks on all three backends cross the threshold on AMD runners as well, in some processes and not in others. The mechanism is not identified, and this project knows of no switch that removes it. ([§4](#x86-64-runners))
 - **Neither check is a proof**, and some protocol functions are covered only through their building blocks. [§7](#7-limits) says exactly what is not covered.
 
 ---
@@ -126,7 +127,7 @@ RUSTFLAGS='--cfg finneycurves_backend="fiat"'   cargo run --release --example ct
 # Omitting --enable-dit preserves the current thread's DIT state.
 ```
 
-`--strict` makes any check over the threshold a failure. `--retries 2` re-measures such a check up to two more times, each time with fresh inputs and twice the samples, and fails only if **every** measurement is over the threshold: a real leak grows with the sample size and reproduces, a scheduling artifact does not. `--scale` multiplies the sample counts.
+`--strict` makes any check over the threshold a failure. `--retries 2` re-measures such a check up to two more times, each time with fresh inputs and twice the samples, and fails only if **every** measurement is over the threshold: a real leak grows with the sample size and reproduces, a scheduling artifact does not. `--scale` multiplies the sample counts. Without `--strict` a check over the threshold is printed as `WARN` and the exit status stays `0`; a positive control that does not leak is an error either way. CI leaves `--strict` out on Linux: see [Where the measurement gates CI](#where-the-measurement-gates-ci).
 
 ### Results
 
@@ -193,6 +194,99 @@ What it means in practice:
 - **Recommendation:** on AArch64 CPUs that implement `FEAT_DIT` (Apple silicon among them), set `PSTATE.DIT = 1` around secret-key operations. The library is `#![forbid(unsafe_code)]` and cannot execute `msr dit, #1` itself; `set_arm64_dit` in [`examples/ct_dudect.rs`](../examples/ct_dudect.rs) shows the sequence. On x86 the corresponding mode (`DOITM`) can only be enabled by the operating system.
 - Enabling DIT costs some speed, because it turns those fast paths off: on this machine scalar inversion takes about 11% longer on Finney-384 and 27% longer on Finney-512.
 
+### x86-64 runners
+
+The tables above come from one Apple machine. CI also runs the harness on GitHub's `ubuntu-latest` runners, which are virtual machines on a mix of x86-64 CPU models, and there the result depends on the model. Two sets of measurements from December 2026 are recorded below, both with `rustc 1.100.1 --release`, no `target-cpu` flag and `--retries 2`. Each was built on an investigation branch whose library is that of the named commit plus one unused method on the `bigint` and `fiat` field types. The complete data is in [issue #2](https://github.com/erskingardner/finneycurves-rs/issues/2). A cell counts the harness processes in which at least one check was over the threshold in all three measurements. Scale 4 is the sample size of `ci.yml`, scale 25 that of the weekly `soak.yml`.
+
+**First set: the 28-operation harness and the library at `ac8ea1b`, on 76 runners.** One to three processes per backend on a runner; `fiat` was not measured at scale 25.
+
+| Runner CPU | Runners | `solinas`, scale 4 | `bigint`, scale 4 | `fiat`, scale 4 | `solinas`, scale 25 | `bigint`, scale 25 |
+|---|---:|---:|---:|---:|---:|---:|
+| AMD EPYC 7763 (Zen 3) | 26 | 0 of 26 | 0 of 26 | **12 of 12** | **1 of 10** | 0 of 2 |
+| AMD EPYC 9V74 (Zen 4) | 25 | 0 of 23 | 0 of 23 | **14 of 21** | 0 of 8 | **3 of 3** |
+| AMD EPYC 9V45 (Zen 5) | 11 | 0 of 17 | 0 of 17 | 0 of 3 | **1 of 5** | not measured |
+| Intel Xeon 6975P-C, 6973P-C, Platinum 8573C | 14 | 0 of 2 | 0 of 2 | 0 of 12 | 0 of 5 | 0 of 3 |
+
+The checks that were over the threshold:
+
+| Backend, scale | CPU | Check (input classes) | Processes | `MAX\|t\|` |
+|---|---|---|---:|---:|
+| `fiat`, 4 | EPYC 7763 | `finney384::field::invert` (small vs rand) | 12 of 12 | `21.3` to `102.5` |
+| | | `finney512::field::invert` (small vs rand) | 12 of 12 | `28.7` to `48.6` |
+| | | `finney512::field::mul` (x32 chain, small vs rand) | 7 of 12 | `9.0` to `24.5` |
+| | | `finney384::field::mul` (x32 chain, small vs rand) | 2 of 12 | `7.6`, `30.0` |
+| | | `split_scalar_glv` (x16, pos vs neg), either curve | 3 of 12 | `7.6` to `16.5` |
+| `fiat`, 4 | EPYC 9V74 | `finney512::field::invert` (small vs rand) | 14 of 21 | `8.6` to `21.4` |
+| `bigint`, 25 | EPYC 9V74 | `finney384::mul_ct` (small vs rand) | 2 of 3 | `8.4`, `12.3` |
+| | | `finney384::ecdh::diffie_hellman` (small vs rand) | 2 of 3 | `9.7`, `11.8` |
+| | | `finney512::mul_ct` (small vs rand) | 1 of 3 | `17.9` |
+| `solinas`, 25 | EPYC 7763 | `finney512::scalar::invert` (small vs rand) | 1 of 10 | `22.6` |
+| `solinas`, 25 | EPYC 9V45 | `split_scalar_glv` (x16, small vs rand), both curves | 1 of 5 | `6.4`, `9.9` |
+
+**Second set: the 37-operation harness and the library at `f648392`, on 20 runners.** Scale 4 only: two processes each of `solinas` and `bigint` and one of `fiat` on every runner.
+
+| Runner CPU | Runners | `solinas`, scale 4 | `bigint`, scale 4 | `fiat`, scale 4 |
+|---|---:|---:|---:|---:|
+| AMD EPYC 7763 (Zen 3) | 2 | 0 of 4 | 0 of 4 | **2 of 2** |
+| AMD EPYC 9V74 (Zen 4) | 6 | **3 of 12** | **2 of 12** | **5 of 6** |
+| AMD EPYC 9V45 (Zen 5) | 6 | 0 of 12 | 0 of 12 | 0 of 6 |
+| Intel Xeon 6975P-C, 6973P-C, Platinum 8573C | 6 | 0 of 12 | 0 of 12 | 0 of 6 |
+
+| Backend | CPU | Check (input classes) | Processes | `MAX\|t\|` |
+|---|---|---|---:|---:|
+| `fiat` | EPYC 7763 | `finney384::field::invert` (small vs rand) | 2 of 2 | `48.3`, `52.2` |
+| | | `finney512::field::invert` (small vs rand) | 2 of 2 | `46.1`, `61.2` |
+| | | `finney384::split_scalar_glv` (x16, pos vs neg) | 1 of 2 | `9.5` |
+| `fiat` | EPYC 9V74 | `finney512::field::invert` (small vs rand) | 5 of 6 | `8.9` to `14.2` |
+| `solinas` | EPYC 9V74 | `finney512::split_scalar_glv` (x16, pos vs neg) | 3 of 12, on three runners | `11.9`, `15.7`, `39.8` |
+| `bigint` | EPYC 9V74 | `finney512::mul_ct` (small vs rand) | 2 of 12, on one runner | `8.0`, `8.3` |
+| | | `finney512::ecdh::diffie_hellman` (small vs rand) | 1 of 12, on that runner | `7.8` |
+
+Two different things are in these tables.
+
+**A consistent effect in the `fiat` field inversion on Zen 3 and Zen 4.** In both sets it was over the threshold in every process on the EPYC 7763 and in most on the EPYC 9V74. Three observations go with it:
+
+- In the same builds the inversion showed nothing on the Zen 5 and Intel runners.
+- Memcheck reported no secret-dependent branch or memory access in these functions in the `x86_64` build (§2), and CI repeats that check on these runners.
+- A probe that timed only the inversion (64,000 to 128,000 samples per experiment, 24 processes on the EPYC 7763) separated the operand values from where they are stored. Small against random values was over the threshold in 24 of 24 processes, random against random in none, and small values against a copy of the same values at another address in none.
+
+These observations are consistent with an operand-dependent effect inside the two processors, as with `PSTATE.DIT = 0` above. The mechanism was not identified.
+
+The difference is small, and its direction is not fixed. In the first set, on the EPYC 7763, the class means, taken without the slowest tenth of the samples, differ by at most 93 ns in a Finney-384 inversion of 52 µs, and which class is faster changes from process to process. On the EPYC 9V74 small values are 16 to 58 ns faster in a Finney-512 inversion of 80 µs.
+
+It was also narrow: an inversion by the fixed addition chain that `solinas` uses, built on the same `fiat` multiplication and measured in the same processes, showed nothing (largest `MAX|t|` `3.9` in 32 processes), and neither did `fiat` scalar inversion, which runs the same `divstep` loop over a different modulus.
+
+**Single checks that come and go.** Every other row of the tables was over the threshold in some processes and within it in others on the same CPU model, and which rows there are differed between the two sets, with the sample size and with the compiler flags:
+
+- *Between the two sets.* At CI's sample size `solinas` and `bigint` had nothing over the threshold in the first set, in 68 processes each, 23 of them on the EPYC 9V74. In the second set they had, on that model: `solinas` in 3 of 12 processes and `bigint` in 2 of 12. The source of the two operations, `split_scalar_glv` and `mul_ct`, is the same in both sets. The harness's measuring loop and the rest of the binary are not, and neither build was measured on the other's machines, so the difference is not attributed to either.
+- *With the sample size.* At scale 25, six times the samples of scale 4, `bigint` was over the threshold in all three processes measured on the EPYC 9V74, in `mul_ct` and the ECDH built on it as in the second set, and `solinas` in one process of ten on the EPYC 7763 and one of five on the EPYC 9V45. `fiat` was measured at that size in two jobs of the weekly workflow, one with each harness: on the EPYC 7763 six checks were over the threshold, both field inversions and both field multiplications among them, and on the EPYC 9V45, which had shown nothing at scale 4, both field multiplications were (`6.6`, `5.7`).
+- *With the compiler flags.* Built with `-C target-cpu=x86-64-v3` at scale 4, the first set's `fiat` also had `finney384::mul_ct` and `finney384::ecdh::diffie_hellman` over the threshold on the EPYC 7763, `solinas` had `finney512::split_scalar_glv` (pos vs neg) over it in 3 of 12 processes there, and `bigint` had nothing in 32 processes.
+- *In CI itself.* The run on `main` at `f648392` failed its Linux `fiat` job on rows that are in neither table: `split_scalar_glv` (x16, small vs rand) on both curves (`24.8` and `11.9`) and `finney512::musig2::Session::sign` (`6.4`), with both field inversions within the threshold. That job did not record its CPU model.
+
+Where the CPU model was recorded it was an AMD one: no check was over the threshold on an Intel runner in any of these measurements. The class means differed by less than 0.13% in every case. No control experiment was run for these checks, so it is not known whether they follow the operand values, as the `fiat` inversion does, or something particular to the process. The tables are therefore a record of what was measured, not a list of what is affected.
+
+What it means in practice:
+
+- The measured difference is far smaller than the Apple one with DIT off: about 0.2% of an inversion at most, against roughly 8% of a `split_scalar_glv` call there.
+- Unlike `PSTATE.DIT`, this project knows of no switch that removes it, and memcheck reports nothing to change in the code (§2).
+- The timing runs measured small against random values, and positive against negative digits. Leakage for other operand distributions remains unquantified.
+- No backend was clean on every model: in the second set each of the three had a check over the threshold on the EPYC 9V74 at CI's sample size.
+
+### Where the measurement gates CI
+
+A timing job that passes or fails according to the machine it lands on says nothing about the change under test. Of the 96 runners above, 59 were one of the two models on which the `fiat` job fails, and in the second set the other two backends failed on one of those models as well. So the measurement is a gate (`--strict`) on the macOS runners, which were one CPU model with data-independent timing on in every run that recorded it, and a report on the Linux runners, which are a mix:
+
+| Runner | [`ci.yml`](../.github/workflows/ci.yml): every change, scale 4 | [`soak.yml`](../.github/workflows/soak.yml): weekly, scale 25 |
+|---|---|---|
+| macOS (Apple silicon, DIT on), all three backends | gate | gate |
+| Linux (`ubuntu-latest`, x86-64), all three backends | report | report |
+
+A report job prints the same rows, marks a check over the threshold `WARN`, and fails only if a positive control does not leak. Every timing job prints its CPU model before the measurement, so that a report can be read against the tables above.
+
+What the macOS gate rests on: the 15 macOS timing jobs of the five CI runs that reached this step before the change all passed, and at scale 25 so did six jobs of the weekly workflow on GitHub's runners (`Apple M1 (Virtual)`, three with each harness) and three runs on the Apple M4 Max of the first tables. In the twelve of these that used the 37-operation harness, every check was within the threshold in its first measurement. The largest `MAX|t|` among them was `3.62` on GitHub's runners and `4.26` on the M4 Max (`solinas`, `finney512::split_scalar_glv`, small vs rand, at scale 25).
+
+What the Linux report gives up: a timing difference that exists only in the x86-64 build and is neither a branch nor a memory access, such as an instruction whose latency depends on a secret operand, no longer fails CI. It would be printed as `WARN` rows on every CPU model, Intel included; no measurement above has such a row on an Intel runner. The Valgrind check (§2) is unaffected and remains the deterministic gate on Linux, for every backend.
+
 ---
 
 ## 5. How the Code Stays Branch-Free
@@ -247,8 +341,8 @@ The same holds for `finneycurves::finney384::*` and `finneycurves::finney512::*`
 ## 7. Limits
 
 - **The Valgrind verdict is per build and per input set.** It covers `aarch64` and `x86_64` Linux builds with `rustc 1.100.1` at `opt-level = 3`. Timing remains unmeasured on 32-bit and WebAssembly targets. CI runs functional tests in 32-bit WebAssembly.
-- **The timing measurements are statistical.** They compare two input classes per operation at a finite sample size, on one machine. They were recorded on Apple M4 Max; CI repeats them on GitHub's Linux and macOS runners. No measurement has been made on other `x86_64` or `aarch64` hardware.
-- **Data-independent timing is the caller's responsibility.** A `#![forbid(unsafe_code)]` library cannot set `PSTATE.DIT` (AArch64) or `DOITM` (x86, where only the operating system can). See §4.
+- **The timing measurements are statistical, and they depend on the CPU.** They compare two input classes per operation at a finite sample size. The tables of §4 were recorded on Apple M4 Max and on six x86-64 models among GitHub's Linux runners in December 2026; CI repeats the measurement on whatever its runners are, as a gate on macOS and as a report on Linux. No measurement has been made on other hardware, and the AMD Zen 3 and Zen 4 results show that a clean result on one CPU does not carry over to another.
+- **Data-independent timing is the caller's responsibility, where the CPU offers it.** A `#![forbid(unsafe_code)]` library cannot set `PSTATE.DIT` (AArch64) or `DOITM` (x86, where only the operating system can). For the effect measured on AMD Zen 3 and Zen 4 this project knows of no such switch. See §4.
 - **Whole-function coverage varies by method.** The timing harness exercises MuSig2 nonce generation and partial signing and ElligatorSwift key creation, including their internal declassification points. Valgrind checks their constituent operations. The per-function table in §6 lists the coverage of the remaining wrappers.
 - **Wiping is best-effort and stops at the arithmetic.** The protocol functions and the two constant-time multiplication cores zeroize the named values that hold a key or a nonce, or that either can be read back from: byte encodings, masked keys, pre-reduction digests, the recoded digits, the GLV halves, partial sums and un-normalized results. Hasher state is wiped by `sha2` (`zeroize` feature). This follows what libsecp256k1 clears in the corresponding functions, and adds the GLV halves, which it leaves. Temporaries inside the field, scalar and group arithmetic (`decompose_scalar` and `primeorder::LookupTable` included) are not wiped, the compiler may leave copies in registers or dead stack slots, and neither check looks for any of that.
 - **Not in scope:** power and electromagnetic side channels, fault injection, and speculative-execution attacks.

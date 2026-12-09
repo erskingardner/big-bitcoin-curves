@@ -13,6 +13,7 @@ Independent, pure-Rust (`#![no_std]`, `#![forbid(unsafe_code)]`, zero heap alloc
 > - **Signing fault checks.** Use `SigningKey::sign_with_aux_verified` or `Session::sign_verified` to verify before returning a signature. Callers migrating from the original release-mode `Session::sign` must retain their own public nonce and pass it to `sign_verified` to preserve the previous fault check. MuSig2's `deterministic_sign` checks its partial internally.
 > - **Constant-time evidence.** The Valgrind harness checks secret-dependent branches and memory accesses in specific compiled binaries. The timing harness also measures complete MuSig2 nonce generation, partial signing and ElligatorSwift key creation. Its strict run passed 37 checks on each field backend on Apple M4 Max with DIT enabled. See the [coverage, hardware settings and positive controls](docs/CONSTANT_TIME.md).
 > - **Enable `PSTATE.DIT` on Apple Silicon:** with `PSTATE.DIT` at its default of `0`, the same binaries show a large, reproducible operand-dependent timing difference in scalar arithmetic on two of the three backends, although the machine code has no secret-dependent branch. A `#![forbid(unsafe_code)]` library cannot set the bit, so callers that handle secret keys should set `PSTATE.DIT = 1` at their application boundary. See [`docs/CONSTANT_TIME.md`](docs/CONSTANT_TIME.md).
+> - **AMD Zen 3 and Zen 4 show operand-dependent timing too:** on GitHub's Linux runners with these CPUs the same measurement finds a small, reproducible difference between small and random operands in the `fiat` backend's field inversion, although the machine code has no secret-dependent branch and the same inversion measures clean on the Zen 5 and Intel runners. Single checks on all three backends cross the threshold on AMD runners as well, in some runs and not in others. The mechanism is not identified, and unlike on Apple Silicon this project knows of no switch that turns it off. CI therefore fails on this measurement on macOS and only reports it on Linux. See [`docs/CONSTANT_TIME.md`](docs/CONSTANT_TIME.md#x86-64-runners).
 
 ---
 
@@ -148,6 +149,8 @@ RUSTFLAGS='--cfg finneycurves_backend="bigint"' ./scripts/ctgrind.sh --docker
 RUSTFLAGS='--cfg finneycurves_backend="fiat"' ./scripts/ctgrind.sh --docker
 
 # 6. Constant-time, statistical: Welch's t-test on execution time (dudect, ARM64 PSTATE.DIT = 1)
+#    The result depends on the CPU: on AMD Zen 3 and Zen 4 some checks stay over the threshold
+#    (docs/CONSTANT_TIME.md, section 4, "x86-64 runners"), so CI runs it without --strict on Linux
 cargo run --release --example ct_dudect -- --enable-dit --scale 4 --strict --retries 2
 
 # 7. Fuzzing: every cargo-fuzz target from the committed seed corpus, 60 s each
@@ -182,7 +185,7 @@ CI runs steps 1 to 8 on every pull request, with native tests and timing checks 
 - [`docs/PARAMETERS.md`](docs/PARAMETERS.md) — Independent Baillie-PSW primality, twist order, `(β, λ)` pairing verification, and Finney-384 vs `callebtc/secp384k1` comparison.
 - [`docs/PROVENANCE.md`](docs/PROVENANCE.md) — What the `fiat-crypto` proofs cover and what they do not, tool and file digests, exact synthesis commands, and the limb bounds the wrappers rely on.
 - [`docs/DECISIONS.md`](docs/DECISIONS.md) — Dependency inventory, the three field backends, complete `EquationAIsZero` group law, L1-resident 8-accumulator `BASEPOINT_TABLE`, GLV shift bounds, signing without self-verification, and the constant-time and fuzzing gates.
-- [`docs/CONSTANT_TIME.md`](docs/CONSTANT_TIME.md) — The constant-time claim, the Valgrind check and its results, declassification points, `dudect` measurements with `PSTATE.DIT` on and off, the function inventory, and what neither check covers.
+- [`docs/CONSTANT_TIME.md`](docs/CONSTANT_TIME.md) — The constant-time claim, the Valgrind check and its results, declassification points, `dudect` measurements on Apple silicon with `PSTATE.DIT` on and off and on GitHub's x86-64 runners, the function inventory, and what neither check covers.
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — Criterion tables for all three backends, the before/after comparison, batch verification, and the headroom not taken.
 - [`docs/SCHNORR_DESIGN.md`](docs/SCHNORR_DESIGN.md) — Phase 2 Schnorr signature ecosystem survey, subtle implementation traps, and recommended Rust architecture.
 - [`docs/REFERENCES.md`](docs/REFERENCES.md) — Complete bibliography of papers, standards, tools, and repositories consulted.
