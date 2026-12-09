@@ -12,44 +12,73 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
 
+# This repository stores its objects with SHA-256. `actions/checkout` before v6.0.3 cannot
+# check such a repository out (every job fails in its first step), so keep it at v6 or later.
+#
+# Every cargo invocation that builds code passes `--locked`: a `Cargo.lock` that no longer
+# matches `Cargo.toml` fails the job instead of being re-resolved silently.
+#
+# Base-field backends (see `src/lib.rs`): with no `--cfg finneycurves_backend` the crate picks
+# `solinas` on 64-bit targets and `bigint` elsewhere. `default` below means "no flag", so the
+# selection logic itself is exercised; `bigint` and `fiat` are selected explicitly.
+
 jobs:
   lint-and-targets:
     name: Format, Clippy, Docs & Bare-Metal Targets
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100"
           components: rustfmt, clippy
           targets: aarch64-unknown-none, thumbv7em-none-eabihf, wasm32-unknown-unknown
       - uses: Swatinem/rust-cache@v2
-      - name: Check formatting
-        run: cargo fmt --all -- --check
-      - name: Check core-only (--no-default-features, bigint & fiat)
+      - name: Check formatting (library, fuzz targets, constant-time harness)
         run: |
-          cargo check --no-default-features
-          RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo check --no-default-features
+          cargo fmt --all -- --check
+          cargo fmt --manifest-path fuzz/Cargo.toml -- --check
+          cargo fmt --manifest-path ctgrind/Cargo.toml -- --check
+      - name: Check core-only (--no-default-features) on every backend
+        run: |
+          cargo check --locked --no-default-features
+          RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo check --locked --no-default-features
+          RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo check --locked --no-default-features
+      - name: Clippy (library with each protocol feature on its own)
+        run: |
+          cargo clippy --locked --no-default-features --lib -- -D warnings
+          for feature in schnorr ecdh ellswift musig2 alloc; do
+            cargo clippy --locked --no-default-features --features "$feature" --lib -- -D warnings
+          done
+      - name: Clippy (default backend)
+        run: cargo clippy --locked --all-targets -- -D warnings
       - name: Clippy (bigint backend)
-        run: cargo clippy --all-targets -- -D warnings
+        env:
+          RUSTFLAGS: --cfg finneycurves_backend="bigint"
+        run: cargo clippy --locked --all-targets -- -D warnings
       - name: Clippy (fiat backend)
         env:
           RUSTFLAGS: --cfg finneycurves_backend="fiat"
-        run: cargo clippy --all-targets -- -D warnings
-      - name: Clippy (cargo-fuzz targets)
-        run: cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+        run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Clippy (cargo-fuzz targets and constant-time harness)
+        run: |
+          cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+          cargo clippy --locked --manifest-path ctgrind/Cargo.toml --all-targets -- -D warnings
       - name: Check rustdoc
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --no-deps
-      - name: Bare-metal 64-bit no_std (aarch64-unknown-none, bigint & fiat)
+        run: cargo doc --locked --no-deps
+      - name: Bare-metal 64-bit no_std (aarch64-unknown-none) on every backend
         run: |
-          cargo check --target aarch64-unknown-none
-          RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo check --target aarch64-unknown-none
-      - name: Bare-metal 32-bit ARM Cortex-M & WebAssembly 32-bit
+          cargo check --locked --target aarch64-unknown-none
+          RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo check --locked --target aarch64-unknown-none
+          RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo check --locked --target aarch64-unknown-none
+      - name: 32-bit ARM Cortex-M & WebAssembly (default = bigint, and explicit solinas)
         run: |
-          cargo check --target thumbv7em-none-eabihf
-          cargo check --target wasm32-unknown-unknown
+          cargo check --locked --target thumbv7em-none-eabihf
+          cargo check --locked --target wasm32-unknown-unknown
+          RUSTFLAGS='--cfg finneycurves_backend="solinas"' cargo check --locked --target thumbv7em-none-eabihf
+          RUSTFLAGS='--cfg finneycurves_backend="solinas"' cargo check --locked --target wasm32-unknown-unknown
 
   test:
     name: Test (${{ matrix.os }}, ${{ matrix.backend }})
@@ -58,9 +87,11 @@ jobs:
       fail-fast: false
       matrix:
         os: [ubuntu-latest, macos-latest]
-        backend: [bigint, fiat]
+        backend: [default, bigint, fiat]
+    env:
+      RUSTFLAGS: ${{ matrix.backend != 'default' && format('--cfg finneycurves_backend="{0}"', matrix.backend) || '' }}
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100"
@@ -68,23 +99,81 @@ jobs:
         with:
           key: ${{ matrix.backend }}
       - uses: taiki-e/install-action@cargo-nextest
+      # The dev profile keeps integer-overflow checks and `debug_assert!`s, which the release
+      # runs below compile out. A test or a library path that only works because an overflow
+      # wraps silently fails here.
+      - name: Run test suite with overflow checks and debug assertions (dev profile)
+        run: cargo nextest run --locked
       - name: Run test suite & vector reproducibility check
-        env:
-          RUSTFLAGS: ${{ matrix.backend == 'fiat' && '--cfg finneycurves_backend="fiat"' || '' }}
         run: |
-          cargo nextest run --release
-          cargo test --doc --release
-          cargo run --release --example gen_vectors -- --check
-      - name: Run empirical dudect constant-time smoke check
-        env:
-          RUSTFLAGS: ${{ matrix.backend == 'fiat' && '--cfg finneycurves_backend="fiat"' || '' }}
-        run: cargo run --release --example ct_dudect -- --enable-dit
+          cargo nextest run --locked --release
+          cargo test --locked --doc --release
+          cargo run --locked --release --example gen_vectors -- --check
+      # The curve arithmetic is usable without any protocol module; its tests must build and
+      # pass in that configuration too.
+      - name: Run core test suite without the protocol features
+        run: cargo nextest run --locked --release --no-default-features
+      # Timing measurement on a shared runner is noisy: a check fails only if it exceeds the
+      # threshold in all three measurements (the second and third use fresh inputs and two and
+      # four times the samples). The deterministic gate is the `constant-time` job below.
+      - name: Empirical timing check (dudect, strict, re-measured on outliers)
+        run: cargo run --locked --release --example ct_dudect -- --enable-dit --scale 4 --strict --retries 2
+
+  constant-time:
+    name: Constant-Time (Valgrind memcheck, ${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [default, bigint, fiat]
+    env:
+      RUSTFLAGS: ${{ matrix.backend != 'default' && format('--cfg finneycurves_backend="{0}"', matrix.backend) || '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ctgrind-${{ matrix.backend }}
+          workspaces: ctgrind
+      - name: Install Valgrind
+        run: sudo apt-get update && sudo apt-get install -y --no-install-recommends valgrind
+      # Secret inputs are marked undefined; memcheck reports any branch or memory index that
+      # depends on them. Fails on a report, on a positive control that stays silent, and if
+      # the harness finds it is not actually running under Valgrind.
+      - name: Secret-dependent branch / table-index check
+        run: ./scripts/ctgrind.sh
+
+  fuzz-smoke:
+    name: Fuzz Smoke (seed corpus + 60 s per target)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      - name: Run every fuzz target from the committed seeds
+        run: ./scripts/fuzz-smoke.sh 60
+      - name: Upload crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+          if-no-files-found: ignore
 
   fiat-and-go-crosscheck:
     name: Fiat-Crypto Synthesis & Go Cross-Check
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-go@v5
         with:
           go-version: "1.24"
@@ -97,7 +186,7 @@ jobs:
     name: Supply-Chain Hygiene (cargo-deny & cargo-vet)
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: dtolnay/rust-toolchain@master
         with:
           toolchain: "1.100"
@@ -108,3 +197,7 @@ jobs:
         run: cargo deny check
       - name: Run cargo vet
         run: cargo vet
+      # The fuzzers and the Valgrind check are evidence about the library only if they build
+      # the dependency versions that `Cargo.lock` pins.
+      - name: Helper-crate lockfiles pin the same versions as Cargo.lock
+        run: python3 scripts/check-lockfiles.py

@@ -26,9 +26,10 @@ macro_rules! impl_schnorr {
         challenge_tag_digest: $challenge_digest:expr
     ) => {
         use super::{
-            AffinePoint, FieldBytes, FieldElement, NonZeroScalar, ProjectivePoint, PublicKey,
-            Scalar, SecretKey, VartimeJac, decode_xonly, lincomb_two_affine_vartime_jac,
-            mul_base_ct, mul_base_vartime_jac, verify_schnorr_lincomb_vartime,
+            AffinePoint, FieldBytes, FieldElement, NonZeroScalar, PublicKey, STRAUSS_POINTS,
+            Scalar, SecretKey, VartimeJac, decode_xonly, lincomb_multi_affine_vartime_jac,
+            mul_base_ct_add_affine, mul_base_ct_affine, mul_base_vartime_jac,
+            verify_schnorr_lincomb_vartime,
         };
         use core::fmt;
         use elliptic_curve::{
@@ -37,7 +38,7 @@ macro_rules! impl_schnorr {
             ops::{Reduce, ReduceNonZero},
             point::AffineCoordinates,
             rand_core::TryCryptoRng,
-            subtle::{Choice, ConditionallySelectable, ConstantTimeEq},
+            subtle::{Choice, ConditionallySelectable, ConstantTimeEq, CtOption},
             zeroize::{Zeroize, ZeroizeOnDrop},
         };
         use sha2::Digest;
@@ -136,6 +137,7 @@ macro_rules! impl_schnorr {
             }
 
             /// Construct directly from validated `(r, s)` components.
+            #[cfg(feature = "musig2")]
             #[inline]
             #[must_use]
             pub(crate) fn from_parts(r: FieldElement, s: Scalar) -> Self {
@@ -320,7 +322,7 @@ macro_rules! impl_schnorr {
             /// # Errors
             /// Returns [`Error`] if `self.point + tweak * G == O`.
             pub fn tweak_add(&self, tweak: &Scalar) -> Result<(Self, Choice)> {
-                let sum = (ProjectivePoint::from(self.point) + mul_base_ct(tweak)).to_affine();
+                let sum = mul_base_ct_add_affine(tweak, &self.point);
                 if bool::from(sum.is_identity()) {
                     return Err(Error::new());
                 }
@@ -457,6 +459,10 @@ macro_rules! impl_schnorr {
             ///
             /// Matches `roasbeef/finneycurves` `PrivateKey.Sign(msg, &aux)` bit-for-bit.
             ///
+            /// Like `libsecp256k1`'s `secp256k1_schnorrsig_sign32`, this does **not** verify the
+            /// signature before returning it, in any build profile. Callers that want the
+            /// BIP-340 fault-injection countermeasure use [`Self::sign_with_aux_verified`].
+            ///
             /// # Errors
             /// Returns [`Error`] only in the negligible `~2^-383` / `~2^-511` event that the
             /// derived nonce scalar reduces to `0 mod n`.
@@ -465,16 +471,35 @@ macro_rules! impl_schnorr {
                 msg_parts: &[&[u8]],
                 aux_rand: &[u8; $field_len],
             ) -> Result<Signature> {
+                self.sign_multipart_with_aux_ct(msg_parts, aux_rand)
+                    .into_option()
+                    .ok_or_else(Error::new)
+            }
+
+            /// Branch-free core of every signing method: the signature, or `None` in the
+            /// negligible event that the derived nonce is `0 mod n`.
+            ///
+            /// No instruction between the secret key and the returned [`CtOption`] branches on
+            /// secret data. As in `libsecp256k1`'s `secp256k1_schnorrsig_sign_internal`, the
+            /// BIP-340 "fail if `k' = 0`" rule is carried as a flag rather than an early
+            /// return: a zero nonce is replaced by one so the rest runs on well-defined data,
+            /// and the result is zeroed and flagged absent at the end. This is the entry point
+            /// the Valgrind constant-time check (`scripts/ctgrind.sh`) exercises.
+            #[must_use]
+            pub fn sign_multipart_with_aux_ct(
+                &self,
+                msg_parts: &[&[u8]],
+                aux_rand: &[u8; $field_len],
+            ) -> CtOption<Signature> {
                 let mut h_aux = precomputed_tagged_hash(&AUX_TAG_DIGEST);
                 h_aux.update(aux_rand);
                 let mut t: FieldBytes = h_aux.finalize();
 
-                let d_bytes = self.signing_scalar.to_bytes();
+                let mut d_bytes = self.signing_scalar.to_bytes();
                 for (tb, db) in t.iter_mut().zip(d_bytes.iter()) {
                     *tb ^= *db;
                 }
-                let mut d_bytes_wipe = d_bytes;
-                d_bytes_wipe.zeroize();
+                d_bytes.zeroize();
 
                 let mut h_nonce = precomputed_tagged_hash(&NONCE_TAG_DIGEST);
                 h_nonce.update(&t);
@@ -487,20 +512,20 @@ macro_rules! impl_schnorr {
                 let mut k = <Scalar as Reduce<FieldBytes>>::reduce(&rand_bytes);
                 rand_bytes.zeroize();
 
-                if bool::from(k.is_zero()) {
-                    return Err(Error::new());
-                }
+                let nonce_is_zero = k.is_zero();
+                k.conditional_assign(&Scalar::ONE, nonce_is_zero);
 
-                let r_pt = mul_base_ct(&k).to_affine();
+                let r_pt = mul_base_ct_affine(&k);
                 let r_odd = r_pt.y_is_odd();
-                let neg_k = -k;
+                let mut neg_k = -k;
                 k.conditional_assign(&neg_k, r_odd);
+                neg_k.zeroize();
 
-                let r_fe = FieldElement::from_bytes(&r_pt.x())
-                    .into_option()
-                    .ok_or_else(Error::new)?;
+                // `R = k * G` with `k != 0` is finite, so its `x` is already canonical and the
+                // reduction below is the identity map (no fallible decode on the signing path).
                 let mut r_bytes = [0u8; $field_len];
                 r_bytes.copy_from_slice(r_pt.x().as_slice());
+                let mut r_fe = FieldElement::reduce_bytes(&r_bytes);
 
                 let mut h_chal = precomputed_tagged_hash(&CHALLENGE_TAG_DIGEST);
                 h_chal.update(&r_bytes);
@@ -511,19 +536,25 @@ macro_rules! impl_schnorr {
                 let e_digest: FieldBytes = h_chal.finalize();
                 let e = <Scalar as Reduce<FieldBytes>>::reduce(&e_digest);
 
-                let s = k + e * (*self.signing_scalar);
+                let mut s = k + e * (*self.signing_scalar);
                 k.zeroize();
 
-                let sig = Signature {
-                    r: r_fe,
-                    r_bytes,
-                    s,
-                };
+                // On the zero-nonce path `(r, s)` was computed with the fixed nonce `1` and
+                // would reveal the key, so it is wiped before it can leave this function.
+                r_fe.conditional_assign(&FieldElement::ZERO, nonce_is_zero);
+                s.conditional_assign(&Scalar::ZERO, nonce_is_zero);
+                for byte in &mut r_bytes {
+                    byte.conditional_assign(&0, nonce_is_zero);
+                }
 
-                #[cfg(debug_assertions)]
-                self.verifying_key.verify_multipart(msg_parts, &sig)?;
-
-                Ok(sig)
+                CtOption::new(
+                    Signature {
+                        r: r_fe,
+                        r_bytes,
+                        s,
+                    },
+                    !nonce_is_zero,
+                )
             }
 
             /// Sign `msg` with explicit auxiliary randomness `aux_rand`.
@@ -541,6 +572,11 @@ macro_rules! impl_schnorr {
 
             /// Sign `msg` with `aux_rand` and unconditionally verify the resulting signature
             /// before returning it (BIP-340 differential fault-attack countermeasure).
+            ///
+            /// This is the only signing entry point that verifies: [`Self::sign_with_aux`],
+            /// [`Self::sign_deterministic`] and the [`Signer`] / [`RandomizedSigner`] trait
+            /// implementations return the signature unverified, as `libsecp256k1` does (Bitcoin
+            /// Core adds the same check on top of `libsecp256k1` in `CKey::SignSchnorr`).
             ///
             /// # Errors
             /// Returns [`Error`] if nonce derivation or post-sign verification fails.
@@ -581,7 +617,7 @@ macro_rules! impl_schnorr {
 
         impl From<NonZeroScalar> for SigningKey {
             fn from(raw_secret: NonZeroScalar) -> Self {
-                let pt = mul_base_ct(&raw_secret).to_affine();
+                let pt = mul_base_ct_affine(&raw_secret);
                 let odd = pt.y_is_odd();
                 let signing_scalar =
                     NonZeroScalar::conditional_select(&raw_secret, &-raw_secret, odd);
@@ -720,10 +756,19 @@ macro_rules! impl_schnorr {
         /// Verify a slice of Schnorr signatures simultaneously in `#![no_std]` with **zero heap
         /// allocations** (`BIP-340` linear-combination batch verification).
         ///
-        /// Checks `(-sum(u_i * s_i)) * G + sum(u_i * R_i + (u_i * e_i) * P_i) == O` using
-        /// 4-stream GLV + w-NAF + Jacobian Strauss pairs and a single fixed-base generator
-        /// multiplication, with `u_0 = 1` and `u_i in [1, n - 1]` derived from `rand_seed`
-        /// bound to the full batch transcript.
+        /// Checks `(-sum(u_i * s_i)) * G + sum(u_i * R_i + (u_i * e_i) * P_i) == O` with
+        /// `u_0 = 1` and `u_i in [1, n - 1]` derived from `rand_seed` bound to the full batch
+        /// transcript.
+        ///
+        /// The sum over the signatures is a Strauss multi-scalar multiplication in the style
+        /// of libsecp256k1's `ecmult_multi_var` (GLV + width-5 w-NAF per point), taken four
+        /// signatures at a time so that those eight points share one doubling chain; the
+        /// generator term is a single fixed-base multiplication at the end. Working memory is
+        /// a fixed stack buffer of about 10 KiB (Finney-384) / 14 KiB (Finney-512) regardless
+        /// of the batch size.
+        ///
+        /// A failing batch only says that at least one signature is invalid; verify the
+        /// signatures one by one to find it.
         ///
         /// Supplying fresh CSPRNG bytes for `rand_seed` is recommended against adversaries who
         /// can adaptively craft batch groupings; deterministic callers may pass `&[0u8; BYTE_SIZE]`.
@@ -732,6 +777,9 @@ macro_rules! impl_schnorr {
         /// Returns [`Error`] if any `R_x` fails to lift to a valid curve point or if the combined
         /// verification equation fails.
         pub fn verify_batch(items: &[BatchItem<'_>], rand_seed: &[u8; $field_len]) -> Result<()> {
+            /// Signatures per Strauss pass: each contributes the two points `R_i` and `P_i`.
+            const SIGS_PER_PASS: usize = STRAUSS_POINTS / 2;
+
             if items.is_empty() {
                 return Ok(());
             }
@@ -755,34 +803,41 @@ macro_rules! impl_schnorr {
             let mut s_total = Scalar::ZERO;
             let mut rhs_acc = VartimeJac::INFINITY;
 
-            for (idx, item) in items.iter().enumerate() {
-                // Lift `sig.r` to its unique even-`y` point `R_i` (mandatory on-curve validation!).
-                let r_pt = decode_xonly(&item.signature.r_bytes)
-                    .into_option()
-                    .ok_or_else(Error::new)?;
+            for (pass, group) in items.chunks(SIGS_PER_PASS).enumerate() {
+                let mut terms = [(Scalar::ZERO, AffinePoint::IDENTITY); STRAUSS_POINTS];
 
-                let u_i = if idx == 0 {
-                    Scalar::ONE
-                } else {
-                    let mut hu = <$hasher>::new();
-                    hu.update(&batch_key);
-                    hu.update(&(idx as u64).to_be_bytes());
-                    let u_bytes: FieldBytes = hu.finalize();
-                    <Scalar as ReduceNonZero<FieldBytes>>::reduce_nonzero(&u_bytes)
-                };
+                for (slot, item) in group.iter().enumerate() {
+                    let idx = pass * SIGS_PER_PASS + slot;
 
-                let mut hc = precomputed_tagged_hash(&CHALLENGE_TAG_DIGEST);
-                hc.update(&item.signature.r_bytes);
-                hc.update(&item.verifying_key.x_bytes);
-                hc.update(item.message);
-                let e_bytes: FieldBytes = hc.finalize();
-                let e_i = <Scalar as Reduce<FieldBytes>>::reduce(&e_bytes);
+                    // Lift `sig.r` to its unique even-`y` point `R_i` (mandatory on-curve validation!).
+                    let r_pt = decode_xonly(&item.signature.r_bytes)
+                        .into_option()
+                        .ok_or_else(Error::new)?;
 
-                s_total += u_i * item.signature.s;
-                let ue_i = u_i * e_i;
-                let pair_jac =
-                    lincomb_two_affine_vartime_jac(&u_i, &r_pt, &ue_i, &item.verifying_key.point);
-                rhs_acc = rhs_acc.add_jac(&pair_jac);
+                    let u_i = if idx == 0 {
+                        Scalar::ONE
+                    } else {
+                        let mut hu = <$hasher>::new();
+                        hu.update(&batch_key);
+                        hu.update(&(idx as u64).to_be_bytes());
+                        let u_bytes: FieldBytes = hu.finalize();
+                        <Scalar as ReduceNonZero<FieldBytes>>::reduce_nonzero(&u_bytes)
+                    };
+
+                    let mut hc = precomputed_tagged_hash(&CHALLENGE_TAG_DIGEST);
+                    hc.update(&item.signature.r_bytes);
+                    hc.update(&item.verifying_key.x_bytes);
+                    hc.update(item.message);
+                    let e_bytes: FieldBytes = hc.finalize();
+                    let e_i = <Scalar as Reduce<FieldBytes>>::reduce(&e_bytes);
+
+                    s_total += u_i * item.signature.s;
+                    terms[2 * slot] = (u_i, r_pt);
+                    terms[2 * slot + 1] = (u_i * e_i, item.verifying_key.point);
+                }
+
+                rhs_acc =
+                    rhs_acc.add_jac(&lincomb_multi_affine_vartime_jac(&terms[..2 * group.len()]));
             }
 
             let lhs_neg_jac = mul_base_vartime_jac(&(-s_total));

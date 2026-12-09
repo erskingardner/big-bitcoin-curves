@@ -139,6 +139,7 @@ Positive and negative verification vectors (modeled after BIP-340 vectors 5–14
 ### 3. `xonly_tweak` (4 records per curve — `upstream-verified`)
 Taproot x-only key tweaking (`Q = lift_x_even(base_xonly_pk) + tweak · G`), verifying tweaked parity `y_was_odd` and signing with the tweaked key (verified live by Go `PublicKey.Verify`):
 - `label`, `status`, `base_sk`, `base_xonly_pk`, `tweak`, `tweaked_xonly_pk`, `y_was_odd` (`bool`), `msg`, `tweaked_sig`
+- `tweaked_sig` is the deterministic signature of `msg` under the tweaked key, i.e. signed with `aux = null` (the all-zero auxiliary input, as in the `aux: null` records of `schnorr_sign`).
 
 ### 4. `ecdh` (4 records per curve — `point_status: "upstream-verified"`, `kdf_status: "draft-finneycurves-rs"`)
 Symmetric Diffie-Hellman key exchange verifying both the raw shared curve point `(shared_x, shared_y)` against Go `ScalarMult` and the draft compressed-point hash `SHA-384`/`SHA-512(encode_compressed(S))`:
@@ -151,7 +152,10 @@ Tag-free BIP-324 `XSwiftEC(u, t)` decoding vectors covering `(0, 0)`, all-`0xff`
 ### 6. `ellswift_xdh` (3 records per curve — `raw_x_status: "upstream-verified"`, `tags_status: "draft-finneycurves-rs"`)
 End-to-end BIP-324 v2 transport handshake vectors testing deterministic `create_from_secret_with_aux` (`CREATE_TAG_DRAFT`), `XSwiftEC` round-tripping, raw x-only ECDH (`shared_x_raw`, verified against Go `ScalarMult`), and directional `bip324_ecdh_xonly` (`XDH_TAG_DRAFT`):
 - `label`, `raw_x_status`, `tags_status`, `alice_sk`, `alice_aux`, `alice_ellswift`, `alice_xonly_pk`, `bob_sk`, `bob_aux`, `bob_ellswift`, `bob_xonly_pk`, `shared_x_raw`, `bip324_xdh_shared_secret`
+- **Alice is the initiator:** `bip324_xdh_shared_secret = TaggedHash(XDH_TAG_DRAFT, alice_ellswift[2L] || bob_ellswift[2L] || shared_x_raw[L])`. Both sides compute this same value: Alice with `initiating = true` (`ours = alice`), Bob with `initiating = false` (`theirs = alice`).
 
 ### 7. `musig2` (3 records per curve — `final_sig_status: "upstream-verified"`, `internal_tags_status: "draft-finneycurves-rs"`)
 BIP-327 multi-signature sessions covering 2-of-2 untweaked signing, 3-of-3 chained plain + x-only tweaked signing, and 2-of-2 stateless `deterministic_sign` for the final signer — with every final `agg_sig` verified directly by Go's unmodified `PublicKey.Verify`:
 - `label`, `final_sig_status`, `internal_tags_status`, `pubkeys_sorted` (`string[]`), `plain_tweak` (`string | null`), `xonly_tweak` (`string | null`), `agg_xonly_pk`, `aggnonce`, `msg`, `partial_sigs` (`string[]`), `agg_sig`
+- **Tweak order:** when both tweaks are present, `plain_tweak` is applied first and `xonly_tweak` second (`ApplyTweak(ApplyTweak(ctx, plain_tweak, false), xonly_tweak, true)`); `agg_xonly_pk` is the x-only key after both. The order matters: applying them the other way round gives a different key.
+- `partial_sigs` are listed in the generator's signer order, which is not necessarily the order of `pubkeys_sorted`. Aggregation is a sum, so the order does not affect `agg_sig`; the records do not say which key produced which partial signature.

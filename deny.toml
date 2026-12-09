@@ -6,6 +6,8 @@ all-features = true
 
 [advisories]
 ignore = []
+# A yanked release is its publisher saying "do not use this": fail instead of warning.
+yanked = "deny"
 
 [licenses]
 allow = [

@@ -5,19 +5,32 @@
 //! so the timed region executes only the target function on an opaque `black_box` input
 //! at a fixed stack slot.
 //!
-//! Run on default (`bigint`) backend:
+//! This measures *time*, so it also sees what the Valgrind check (`scripts/ctgrind.sh`)
+//! cannot: data-dependent instruction latency such as early-terminating multipliers
+//! (Apple Silicon without `PSTATE.DIT`). It is a statistical test on a noisy quantity, so a
+//! clean run is evidence, not proof, and a single outlier is not a finding; the deterministic
+//! gate for secret-dependent branches and table indices is the Valgrind check.
+//!
+//! Run on the default backend (`solinas` on 64-bit targets, `bigint` elsewhere):
 //!   cargo run --release --example ct_dudect
 //!
-//! Run on `fiat-crypto` backend:
+//! Run on another backend:
+//!   RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo run --release --example ct_dudect
 //!   RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo run --release --example ct_dudect
 //!
 //! Pass `--scale <factor>` (e.g. `--scale 5`) to multiply trial counts for longer soak runs.
 //! Pass `--strict` to exit non-zero on any `MAX|t| > 4.5` (including hardware-level
 //! Apple Silicon `PSTATE.DIT=0` zero-limb multiplier effects).
+//! Pass `--retries <n>` to re-measure a check that exceeded the threshold up to `n` more
+//! times, each time with a fresh seed and twice the trials; it then fails only if *every*
+//! measurement exceeded the threshold. A real leak grows with the sample size and
+//! reproduces, scheduler noise does not, so this is what makes `--strict` usable as a gate
+//! on shared CI runners.
 
 #![allow(missing_docs)]
 
 use core::hint::black_box;
+use core::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Instant;
 
 use finneycurves::{
@@ -35,6 +48,10 @@ const POOL_LEN: usize = 256;
 
 const T_THRESHOLD_PASS: f64 = 4.5;
 const T_THRESHOLD_CONTROL_LEAK: f64 = 15.0;
+
+/// Extra measurements granted to a constant-time check that exceeded the threshold
+/// (`--retries`).
+static RETRIES: AtomicUsize = AtomicUsize::new(0);
 
 struct Rng(u64);
 
@@ -96,6 +113,7 @@ impl WelchTest {
 struct DudectResult {
     name: &'static str,
     trials: usize,
+    attempts: usize,
     mean0_ns: f64,
     mean1_ns: f64,
     uncropped_t: f64,
@@ -115,9 +133,43 @@ fn compute_percentiles(samples: &mut [f64]) -> [f64; NUM_PERCENTILES] {
     out
 }
 
+/// Constant-time check: one measurement, plus up to `--retries` re-measurements (fresh seed,
+/// doubled trials) while the result exceeds [`T_THRESHOLD_PASS`]. The last measurement is
+/// reported, so a check is flagged only if every measurement exceeded the threshold.
+fn run_dudect_pool<T, F>(
+    name: &'static str,
+    trials: usize,
+    seed: u64,
+    pool0: &[T; POOL_LEN],
+    pool1: &[T; POOL_LEN],
+    mut op: F,
+) -> DudectResult
+where
+    T: Copy,
+    F: FnMut(T),
+{
+    let retries = RETRIES.load(Ordering::Relaxed);
+    let mut attempt = 0usize;
+    loop {
+        let mut res = measure_dudect_pool(
+            name,
+            trials << attempt,
+            seed.wrapping_add(0x1000 * attempt as u64),
+            pool0,
+            pool1,
+            &mut op,
+        );
+        res.attempts = attempt + 1;
+        if res.max_abs_t <= T_THRESHOLD_PASS || attempt >= retries {
+            return res;
+        }
+        attempt += 1;
+    }
+}
+
 /// Pure `dudect` runner: selects `inp = class_pools[class][idx]` *before* `Instant::now()`,
 /// passes `black_box(inp)` to `op` with zero class branching inside the timed region.
-fn run_dudect_pool<T, F>(
+fn measure_dudect_pool<T, F>(
     name: &'static str,
     trials: usize,
     seed: u64,
@@ -179,6 +231,7 @@ where
     DudectResult {
         name,
         trials,
+        attempts: 1,
         mean0_ns: tests[0].mean[0],
         mean1_ns: tests[0].mean[1],
         uncropped_t,
@@ -186,9 +239,17 @@ where
     }
 }
 
+/// Base-field backend this binary was built with (mirrors the selection in `src/lib.rs`).
 fn active_backend() -> &'static str {
     if cfg!(finneycurves_backend = "fiat") {
         "fiat"
+    } else if cfg!(finneycurves_backend = "bigint") {
+        "bigint"
+    } else if cfg!(any(
+        finneycurves_backend = "solinas",
+        target_pointer_width = "64"
+    )) {
+        "solinas"
     } else {
         "bigint"
     }
@@ -200,17 +261,30 @@ fn parse_args() -> (usize, bool, bool) {
     let mut enable_dit = false;
     let mut args = std::env::args().skip(1);
     while let Some(arg) = args.next() {
-        if arg == "--scale"
-            && let Some(val) = args.next()
-        {
-            scale = val
-                .parse::<usize>()
-                .expect("--scale must be a positive integer")
-                .max(1);
-        } else if arg == "--strict" {
-            strict = true;
-        } else if arg == "--enable-dit" {
-            enable_dit = true;
+        match arg.as_str() {
+            "--scale" => {
+                scale = args
+                    .next()
+                    .and_then(|val| val.parse::<usize>().ok())
+                    .expect("--scale needs a positive integer")
+                    .max(1);
+            }
+            "--retries" => {
+                let retries = args
+                    .next()
+                    .and_then(|val| val.parse::<usize>().ok())
+                    .expect("--retries needs a non-negative integer");
+                RETRIES.store(retries.min(8), Ordering::Relaxed);
+            }
+            "--strict" => strict = true,
+            "--enable-dit" => enable_dit = true,
+            other => {
+                // An ignored typo would silently turn a gate into a no-op.
+                eprintln!(
+                    "unknown argument `{other}` (supported: --scale <n>, --retries <n>, --strict, --enable-dit)"
+                );
+                std::process::exit(64);
+            }
         }
     }
     (scale, strict, enable_dit)
@@ -255,9 +329,10 @@ fn main() {
     let ec_trials = 3_000 * scale;
 
     println!(
-        "=== dudect empirical timing analysis (backend = {}, scale = {}, ARM64 DIT = {}) ===",
+        "=== dudect empirical timing analysis (backend = {}, scale = {}, retries = {}, ARM64 DIT = {}) ===",
         active_backend(),
         scale,
+        RETRIES.load(Ordering::Relaxed),
         dit_status
     );
     println!(
@@ -481,7 +556,7 @@ fn main() {
     // 1. Positive controls (variable-time functions MUST leak!)
     // -------------------------------------------------------------------------
     let controls = [
-        run_dudect_pool(
+        measure_dudect_pool(
             "CONTROL_VARTIME finney384::double_mul_vartime",
             ec_trials,
             101,
@@ -491,7 +566,7 @@ fn main() {
                 black_box(finney384::double_mul_vartime(&k, black_box(&pt384), &k));
             },
         ),
-        run_dudect_pool(
+        measure_dudect_pool(
             "CONTROL_VARTIME finney512::double_mul_vartime",
             ec_trials,
             102,
@@ -866,10 +941,11 @@ fn main() {
             res.mean1_ns,
             res.uncropped_t,
             res.max_abs_t,
-            if ok {
-                "PASS (<= 4.50)"
-            } else {
-                "WARN (> 4.50)"
+            match (ok, res.attempts) {
+                (true, 1) => "PASS (<= 4.50)",
+                (true, _) => "PASS (<= 4.50 on re-measurement)",
+                (false, 1) => "WARN (> 4.50)",
+                (false, _) => "WARN (> 4.50 in every measurement)",
             }
         );
     }

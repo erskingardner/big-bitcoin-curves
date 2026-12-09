@@ -19,6 +19,7 @@ Every external document, paper, standard, or tool consulted during the design an
 2. **Fiat-Cryptography (`mit-plv/fiat-crypto`)**:
    - A. Erbsen, J. Philipoom, J. Gross, R. Sloan, and A. Chlipala, *"Simple High-Level Code For Cryptographic Arithmetic — With Proofs, Without Compromises,"* IEEE S&P 2019.
    - Repository & prebuilt CLI release: `https://github.com/mit-plv/fiat-crypto` (`v0.1.6`, commit `9d0682462646bf645cba7409fa45794dee0418aa`).
+   - Pipelines used: `word-by-word-montgomery` (the `fiat` backend), `dettman-multiplication` and `unsaturated-solinas` (the `solinas` backend). Commands, digests and the scope of the proofs are in `docs/PROVENANCE.md`.
 
 ## Mathematical & Algorithmic Literature
 
@@ -70,3 +71,11 @@ Every external document, paper, standard, or tool consulted during the design an
     - P. Wuille, J. Nick, and A. Towns, *"BIP-341: Taproot: SegWit version 1 spending rules,"* 2020 (`https://bips.dev/341/`, x-only public/secret key tweaking semantics).
     - D. Strateman, P. Wuille, S. Provoost, et al., *"BIP-324: Version 2 P2P Encrypted Transport Protocol,"* 2023 (`https://bips.dev/324/`, `XSwiftEC`, `XSwiftECInv`, and directional ElligatorSwift x-only ECDH; based on J. Chavez-Saab, F. Rodríguez-Henríquez, and M. Tibouchi, *"SwiftEC: Shallue-van de Woestijne Indifferentiable Function to Elliptic Curves,"* ASIACRYPT 2022).
     - J. Nick, T. Ruffing, and E. Jin, *"BIP-327: MuSig2 for BIP340-Compatible Multi-Signatures,"* 2024 (`https://bips.dev/327/`, `KeySort`, `KeyAgg`, `ApplyTweak`, `NonceGen`, `NonceAgg`, `Sign`, `DeterministicSign`, `PartialSigVerify`, `PartialSigAgg`).
+
+15. **`libsecp256k1` Behaviour Reference (Signing, Declassification, Key Parsing, Constant-Time Testing)**:
+    - `bitcoin-core/secp256k1` (`https://github.com/bitcoin-core/secp256k1`, `master` branch as of 2026-12-08): `src/modules/schnorrsig/main_impl.h`, `src/modules/musig/session_impl.h`, `src/modules/musig/keyagg_impl.h`, `src/modules/extrakeys/main_impl.h`, `src/modules/ellswift/main_impl.h`, `src/modules/ecdh/main_impl.h`, `src/eckey_impl.h`, `src/secp256k1.c`, and `src/ctime_tests.c`.
+    - *Scope:* Read to establish what the library does, so that this crate matches it where a choice exists: no verification after signing (`secp256k1_schnorrsig_sign_internal`, `secp256k1_musig_partial_sign`), the handling of a zero nonce, where `secp256k1_declassify` is applied, which public-key encodings `secp256k1_ec_pubkey_parse` accepts, variable-time key aggregation, and the Valgrind technique of `ctime_tests`. No C code was copied or ported. `docs/DECISIONS.md` and `docs/CONSTANT_TIME.md` record what was matched.
+
+16. **Constant-Time Checking with Valgrind Memcheck**:
+    - A. Langley, *"ctgrind: checking that functions are constant time with Valgrind,"* 2010 (`https://www.imperialviolet.org/2010/04/01/ctgrind.html`): the origin of marking secrets as undefined memory.
+    - Valgrind `valgrind.h` and `memcheck.h`: the client-request encoding for `x86_64` and `aarch64` Linux and the request numbers (`RUNNING_ON_VALGRIND`, `COUNT_ERRORS`, `MAKE_MEM_UNDEFINED`, `MAKE_MEM_DEFINED`), reimplemented in `ctgrind/src/main.rs` so that the check needs neither the Valgrind headers nor a C compiler.

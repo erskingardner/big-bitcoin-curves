@@ -18,6 +18,8 @@ pub struct PublishedCurveParams {
     pub b: u32,
     pub gx_hex: &'static str,
     pub gy_hex: &'static str,
+    /// Whether `Gy` equals the principal root `(Gx^3 + b)^((p + 1) / 4) mod p`.
+    pub gy_is_principal_root: bool,
     pub beta_hex: &'static str,
     pub lambda_hex: &'static str,
 }
@@ -33,6 +35,7 @@ pub const FINNEY_384_PARAMS: PublishedCurveParams = PublishedCurveParams {
     b: 7,
     gx_hex: "0x1",
     gy_hex: "0x74ca6fba6612e219b7e2e1100ca93b9ca808c90a692df81d671c842fceeaed9422614bee9aece32569bd9f8e6eef0065",
+    gy_is_principal_root: true,
     beta_hex: "0x7096eccefa2057c85292100cf31e330d82ba2e5a7fa3ed0d44a178f27282f01b4b1ac1a17616e57647a1cf30efa78cfc",
     lambda_hex: "0x1ed8c9e3ee45b84875020eea10bab47a8688231ff136628392fcfbfe630b58519d3a4d5bd879c1d4c5c7f45bb95b0608",
 };
@@ -48,6 +51,7 @@ pub const FINNEY_512_PARAMS: PublishedCurveParams = PublishedCurveParams {
     b: 7,
     gx_hex: "0x2",
     gy_hex: "0x53bc462c8af1c5d62098452ac975a06c798d8c3dd42a932a2d374c5aad56c4b98fa5d711260d7e512638b64251cf3b6fca419413c12543cbdcc79b77896b4de2",
+    gy_is_principal_root: false,
     beta_hex: "0x6e2d97a3412465768bd58d01498bca70c46da16f0793456bfcb09cef8d6bd8b7d0a9b41c4bc17716868276084804a246f4d83ff18b017f66924fa0af5853a859",
     lambda_hex: "0x7cff05120594f77deddfd9793d9cd4a313b88e2a274a43da68aff4ffd25221d7d0221b22cac5d3bb2afa1d29adb57751b452b1955d9e7cf9aa021a57fcd312bf",
 };
@@ -212,6 +216,31 @@ fn verify_curve_parameters(params: &PublishedCurveParams) {
         "{}: generator G is not on y^2 = x^3 + 7",
         params.name
     );
+    // 3a. Generator `y` selection rule. Upstream fixes `Gx` as the smallest positive `x` on
+    // the curve but does not say which of the two roots `Gy` is. Both published generators
+    // use the smaller root (`Gy < p - Gy`). That is the principal root `(Gx^3 + 7)^((p+1)/4)`
+    // on Finney-384 and its negation on Finney-512, which is why the two generators have
+    // different `y` parity. Pin all three facts so a change in either constant is caught.
+    let rhs = mod_add(&(&gx * &gx * &gx % &p), &b, &p);
+    let principal = mod_sqrt_3mod4(&rhs, &p).expect("Gx^3 + 7 is a quadratic residue");
+    let neg_gy = &p - &gy;
+    assert!(
+        gy < neg_gy,
+        "{}: Gy is not the smaller of the two roots",
+        params.name
+    );
+    assert!(
+        gy == principal || neg_gy == principal,
+        "{}: Gy is not a square root of Gx^3 + 7",
+        params.name
+    );
+    assert_eq!(
+        gy == principal,
+        params.gy_is_principal_root,
+        "{}: Gy / principal-root relation changed",
+        params.name
+    );
+
     assert_eq!(
         curve.scalar_mul(&n, &g),
         RefPoint::Infinity,

@@ -2,11 +2,11 @@
 //! field, scalar, GLV split, constant-time scalar multiplication, and variable-time
 //! 4-stream GLV + w-NAF + Strauss `double_mul_vartime`.
 //!
-//! Run default (`bigint`) backend:
+//! Run the default backend (`solinas` on 64-bit targets, `bigint` elsewhere):
 //!   cargo bench --bench curves
 //!
-//! Run `fiat-crypto` backend:
-//!   RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo bench --bench curves
+//! Run another backend (`bigint`, `fiat` or `solinas`):
+//!   RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo bench --bench curves
 
 #![allow(missing_docs)]
 
@@ -108,6 +108,38 @@ fn bench_finney384(c: &mut Criterion) {
     group.bench_function("schnorr/verify", |b| {
         b.iter(|| vk.verify(black_box(msg), black_box(&sig)).unwrap());
     });
+    // 64 distinct (key, message, signature) triples; the batch benchmarks report the time
+    // for the whole batch, so divide by the batch size to compare with `schnorr/verify`.
+    let batch_keys: Vec<finney384::schnorr::SigningKey> = (1u64..=64)
+        .map(|i| {
+            let d = finney384::NonZeroScalar::new(sc_a + finney384::Scalar::from(i)).unwrap();
+            finney384::schnorr::SigningKey::from(d)
+        })
+        .collect();
+    let batch_msgs: Vec<[u8; 32]> = (0u8..64).map(|i| [i; 32]).collect();
+    let batch_sigs: Vec<finney384::schnorr::Signature> = batch_keys
+        .iter()
+        .zip(&batch_msgs)
+        .map(|(k, m)| k.sign_with_aux(m, &aux).unwrap())
+        .collect();
+    let batch: Vec<finney384::schnorr::BatchItem<'_>> = (0..64)
+        .map(|i| {
+            finney384::schnorr::BatchItem::new(
+                *batch_keys[i].verifying_key(),
+                &batch_msgs[i],
+                batch_sigs[i],
+            )
+        })
+        .collect();
+    let batch_seed = [0x42u8; 48];
+    for size in [4usize, 16, 64] {
+        group.bench_function(format!("schnorr/verify_batch_{size}"), |b| {
+            b.iter(|| {
+                finney384::schnorr::verify_batch(black_box(&batch[..size]), &batch_seed).unwrap();
+            });
+        });
+    }
+
     group.bench_function("ellswift/decode", |b| {
         b.iter(|| black_box(ell).decode_xonly());
     });
@@ -212,6 +244,38 @@ fn bench_finney512(c: &mut Criterion) {
     group.bench_function("schnorr/verify", |b| {
         b.iter(|| vk.verify(black_box(msg), black_box(&sig)).unwrap());
     });
+    // 64 distinct (key, message, signature) triples; the batch benchmarks report the time
+    // for the whole batch, so divide by the batch size to compare with `schnorr/verify`.
+    let batch_keys: Vec<finney512::schnorr::SigningKey> = (1u64..=64)
+        .map(|i| {
+            let d = finney512::NonZeroScalar::new(sc_a + finney512::Scalar::from(i)).unwrap();
+            finney512::schnorr::SigningKey::from(d)
+        })
+        .collect();
+    let batch_msgs: Vec<[u8; 32]> = (0u8..64).map(|i| [i; 32]).collect();
+    let batch_sigs: Vec<finney512::schnorr::Signature> = batch_keys
+        .iter()
+        .zip(&batch_msgs)
+        .map(|(k, m)| k.sign_with_aux(m, &aux).unwrap())
+        .collect();
+    let batch: Vec<finney512::schnorr::BatchItem<'_>> = (0..64)
+        .map(|i| {
+            finney512::schnorr::BatchItem::new(
+                *batch_keys[i].verifying_key(),
+                &batch_msgs[i],
+                batch_sigs[i],
+            )
+        })
+        .collect();
+    let batch_seed = [0x42u8; 64];
+    for size in [4usize, 16, 64] {
+        group.bench_function(format!("schnorr/verify_batch_{size}"), |b| {
+            b.iter(|| {
+                finney512::schnorr::verify_batch(black_box(&batch[..size]), &batch_seed).unwrap();
+            });
+        });
+    }
+
     group.bench_function("ellswift/decode", |b| {
         b.iter(|| black_box(ell).decode_xonly());
     });

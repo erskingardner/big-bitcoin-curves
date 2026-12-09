@@ -51,10 +51,11 @@ Let `L = 48` (`H = SHA-384`) for **Finney-384** and `L = 64` (`H = SHA-512`) for
 2. **Nonce & signature generation (`sign_with_aux` / `sign_deterministic` / `try_sign_with_rng`):**
    - Auxiliary randomness `a`: `[u8; L]` (when `aux == None` in `sign_deterministic` / `Signer::try_sign`, `a = [0x00; L]`).
    - Mask: `t = bytes(d') XOR TaggedHash("<curve>/aux", a)`.
-   - Raw nonce: `k_0 = TaggedHash("<curve>/nonce", t || pk_x[L] || msg) mod n` (reject with `Error` if `k_0 == 0`).
+   - Raw nonce: `k_0 = TaggedHash("<curve>/nonce", t || pk_x[L] || msg) mod n` (fail with `Error` if `k_0 == 0`; as in `libsecp256k1` the failure is carried as a flag to the end of the function rather than taken as an early return, so signing has no branch on secret data — see `sign_multipart_with_aux_ct`).
    - Compute `R = k_0 · G` (`mul_base_ct`); set `k = k_0` if `R.y` is even, else `n − k_0`.
    - Challenge: `e = TaggedHash("<curve>/challenge", R.x[L] || pk_x[L] || msg) mod n`.
-   - Signature: `sig = R.x[L] || bytes((k + e · d') mod n)[L]` (`2L` bytes: `96` or `128`). `sign_with_aux` / `sign_deterministic` execute strictly in constant time (`#[cfg(debug_assertions)]` checks verification in debug builds), while `sign_with_aux_verified` and `RandomizedSigner` add an explicit BIP-340 post-sign verification check against differential fault injection.
+   - Signature: `sig = R.x[L] || bytes((k + e · d') mod n)[L]` (`2L` bytes: `96` or `128`).
+   - **No signing method verifies its own output**, in any build profile, except `sign_with_aux_verified`. This matches `libsecp256k1` (`secp256k1_schnorrsig_sign32` does not verify; Bitcoin Core adds the check on top in `CKey::SignSchnorr`). `sign_with_aux`, `sign_deterministic` and the `Signer` / `RandomizedSigner` / `MultipartSigner` trait implementations all return the signature unverified; callers that want the BIP-340 fault-injection countermeasure call `sign_with_aux_verified`.
 3. **Zero-inversion fast-reject verification (`VerifyingKey::verify`):**
    - Parse `0 <= r < p` and `0 <= s < n` (`s == 0` is permitted per BIP-340 and `roasbeef/finneycurves`).
    - Compute `e = TaggedHash("<curve>/challenge", r[L] || pk_x[L] || msg) mod n`.
@@ -65,8 +66,11 @@ Let `L = 48` (`H = SHA-384`) for **Finney-384** and `L = 64` (`H = SHA-512`) for
    - Given internal x-only public key `P` (lifted to even `y`) and canonical tweak scalar `t ∈ [0, n − 1]`, compute `Q = P + t · G` (rejecting `Q == O`). Returns `(VerifyingKey(Q.x), q_had_odd_y)`.
    - On `SigningKey`, updates `d_tweaked = (d' + t) mod n` (rejecting `0`), normalizing to `n − d_tweaked` if `Q.y` was odd.
 5. **Zero-`alloc` `#![no_std]` batch verification (`verify_batch`):**
-   - Accepts `&[(VerifyingKey, &[u8], Signature)]` without requiring `alloc`.
-   - Validates every `Signature` and checks `∑ a_i · s_i · G − ∑ (a_i · e_i) · P_i − ∑ a_i · lift_x_even(r_i) == O`, with deterministic `a_0 = 1` and `a_i ∈ [1, n − 1]` derived from the full batch transcript (`BATCH_TAG_DRAFT`) mixed with fresh `TryCryptoRng` randomness in `verify_batch_with_rng`.
+   - API: `verify_batch(items: &[BatchItem<'_>], rand_seed: &[u8; L]) -> Result<()>`, where a `BatchItem` is `(verifying_key, message, signature)`. No `alloc`. An empty batch is accepted; a batch of one is plain `verify`.
+   - Checks `(−∑ u_i · s_i) · G + ∑ (u_i · R_i + (u_i · e_i) · P_i) == O`, with `R_i = lift_x_even(r_i)` (rejecting the batch if any `r_i` does not lift) and `e_i` the usual challenge.
+   - Randomizers: `batch_key = TaggedHash(BATCH_TAG_DRAFT, rand_seed[L] || ∏_i (pk_x_i[L] || sig_i[2L] || u64_be(len(msg_i)) || msg_i))`, then `u_0 = 1` and `u_i = (int(H(batch_key || u64_be(i))) mod (n − 1)) + 1` for `i ≥ 1`. The transcript covers every key, signature and message, so the randomizers cannot be chosen before the batch is fixed. `rand_seed` is caller-supplied: fresh CSPRNG bytes are recommended against an adversary who can influence how signatures are grouped into batches; `[0x00; L]` makes the check deterministic. There is no RNG-taking variant.
+   - Evaluation: the sum over the signatures is a Strauss multi-scalar multiplication (GLV + width-5 w-NAF per point, the structure of `libsecp256k1`'s `ecmult_multi_var`), taken four signatures (eight points) at a time so that they share one doubling chain; `G` is handled by one fixed-base multiplication at the end. Working memory is a fixed stack buffer (about `10 KiB` / `14 KiB`) for any batch size. A failing batch says only that at least one signature is invalid.
+   - `libsecp256k1` has no batch verification in its released API; this follows the BIP-340 batch equation.
 
 ---
 
@@ -77,7 +81,7 @@ Both Finney-384 and Finney-512 satisfy `y² = x³ + 7` with `p ≡ 7 (mod 12)` (
 - **Constant `MINUS_3_SQRT`:** Principal square root `c_0 = (−3)^((p + 1) / 4) mod p` (the unique square root of `−3` that is itself a quadratic residue modulo `p`):
   - **Finney-384:** `0xe12dd99df440af90a5242019e63c661b05745cb4ff47da1a8942f1e4e505e03696358342ec2dcaec8f439e61df4f19f9`
   - **Finney-512:** `0x23a4d0b97db73512e854e5fd6ce86b1e7724bd21f0d97528069ec620e5284e905eac97c7687d11d2f2fb13ef6ff6bb72164f801ce9fd0132db60bea13c9d7b10`
-  - Auxiliary constants: `HALF = 2⁻¹ mod p = (p + 1) / 2`, `C1 = (1 − MINUS_3_SQRT) / 2 mod p`, `C2 = (1 + MINUS_3_SQRT) / 2 mod p` (`C1` and `C2` are the two primitive cube roots of unity in `F_p`, i.e., `{β, β²}`).
+  - Auxiliary constants: `HALF = 2⁻¹ mod p = (p + 1) / 2`, `C1 = (1 − MINUS_3_SQRT) / 2 mod p`, `C2 = (1 + MINUS_3_SQRT) / 2 mod p`. These are the two primitive **sixth** roots of unity in `F_p`: `{C1, C2} = {−β, −β²}`, the negatives of the primitive cube roots of unity `β, β² = (−1 ± MINUS_3_SQRT) / 2` (so `C1 + C2 = 1` and `C1 · C2 = 1`).
 - **Constant-time `XSwiftEC(u_bytes, t_bytes)` (`EllSwiftPubKey::decode_xonly`):**
   1. Reduce `u = int(u_bytes) mod p` and `t = int(t_bytes) mod p` in constant time (`FieldElement::reduce_bytes`).
   2. Replace `u == 0` with `1` and `t == 0` with `1`; if `u³ + t² + 7 == 0`, replace `t` with `2 · t`.
@@ -154,3 +158,13 @@ Both Finney-384 and Finney-512 satisfy `y² = x³ + 7` with `p ≡ 7 (mod 12)` (
 7. **Challenge hash (**upstream** `CHALLENGE_TAG = "secp{384,512}k1/challenge"`):**
    - `e = TaggedHash(CHALLENGE_TAG, R.x[L] || Q.x[L] || msg) mod n`.
    - Because `CHALLENGE_TAG` is upstream's exact Schnorr challenge tag, `partial_sig_agg` outputs `(R.x, (∑ s_i + e · g · tacc) mod n)`, which verifies directly under `roasbeef/finneycurves` `PublicKey.Verify`.
+
+### 4.3 Signing API Behaviour
+
+These points are not wire-visible, but a caller porting from another MuSig2 implementation should know them:
+
+1. **The public-key list is bound to the context.** `Session::sign`, `Session::sign_verified`, `Session::partial_sig_verify` and `deterministic_sign` take the `pubkeys` list again. Unless it is the exact ordered list the `KeyAggContext` was built from (its `keys_hash` is recomputed and compared), the signing functions fail with `MusigError::PubkeysMismatch` and `partial_sig_verify` returns `false`; a signer key that is not in the list fails with `MusigError::SignerNotInPubkeys`. The key-aggregation coefficient `a_i` therefore always comes from the list that produced the aggregate key `Q`.
+2. **Partial signing does not verify its own output.** `Session::sign` returns the partial signature unverified, like `libsecp256k1`'s `secp256k1_musig_partial_sign`. `Session::sign_verified` additionally takes the signer's own `PubNonce` and runs `PartialSigVerify` before releasing the partial signature (the BIP-327 fault countermeasure), failing with `MusigError::InvalidPartialSignature(0)`.
+3. **`extra_in` is limited to `2^32 − 1` bytes**, the range of its `u32_be` length prefix. Longer input is rejected with `MusigError::ExtraInputTooLong` instead of being framed with a truncated length.
+4. **`deterministic_sign` requires finite nonce halves.** An aggregate of the other signers' nonces with `R_1 == O` or `R_2 == O` is rejected with `MusigError::InvalidNonce`.
+5. **A `SecNonce` is single-use by construction**: it is not `Clone`, signing consumes it by value, and it is wiped when dropped.

@@ -83,7 +83,7 @@ There are **two** ways BIP-340-derived libraries implement deterministic signing
 
 - **Zero-key bug (`TestSchnorrZeroKey`):** Upstream `docs/wiki/implementation/schnorr.md` notes that a zero-initialized Go `PublicKey{}` previously accepted forged signatures before its second review. In Rust, keeping `VerifyingKey`'s inner `AffinePoint` private, refusing to implement `Default`, and constructing `VerifyingKey` solely through `from_bytes` / `try_from(AffinePoint)` (rejecting `IDENTITY` and normalizing/enforcing even `y`) makes an uninitialized or identity `VerifyingKey` **unrepresentable in safe Rust**.
 - **`k == 0` handling in `#![no_std]`:** Go's `Sign` panics if the nonce hash reduces to `0 mod n` (`Pr ≈ 2^−383`). In a `#![no_std]` Rust library, panicking on any signing path is undesirable; returning `Result<Signature, signature::Error>` (or retrying with incremented `aux` in `Signer::try_sign` as `k256` does when RNG/aux isn't pinned) is strictly cleaner.
-- **Fault-attack countermeasure:** BIP-340 recommends verifying every freshly generated signature before returning it so a transient fault during `R = k·G` cannot leak `d'` via `s = k + e·d'`. Because verification now takes only **~90 µs** on Finney-384 (`fiat`) after our Jacobian `double_mul_affine_vartime` optimization, we should offer a `sign_verified` method (and enable auto-verify by default or behind a default-on `schnorr-verify` sub-feature, while keeping raw unverified `sign_with_aux_unchecked` available for pure signing benchmarks).
+- **Fault-attack countermeasure:** BIP-340 recommends verifying every freshly generated signature before returning it so a transient fault during `R = k·G` cannot leak `d'` via `s = k + e·d'`. **As implemented:** the library follows `libsecp256k1`, whose `secp256k1_schnorrsig_sign32` does not verify (Bitcoin Core adds the check one layer up, in `CKey::SignSchnorr`). No signing method verifies its own output in any build profile — not `sign_with_aux`, not `sign_deterministic`, not the `Signer` / `RandomizedSigner` traits — and the one that does is the explicit `sign_with_aux_verified`. An earlier revision verified in debug builds only, which made debug and release behave differently and is gone.
 
 ---
 
@@ -131,7 +131,7 @@ Core types per curve module:
 - **`SigningKey`**:
   - Holds parity-adjusted secret `d': NonZeroScalar` + cached `verifying_key: VerifyingKey`, implements `ZeroizeOnDrop` (redacting secret material in `Debug`).
   - `from_bytes(&FieldBytes) -> Result<Self, Error>` / `to_bytes() -> FieldBytes` (note: carefully verify whether `roasbeef/finneycurves` `PrivateKey.Bytes()` returns the *original* scalar `d` or the *parity-negated* scalar `d'` via black-box `crosscheck-go.sh` so key round-tripping matches Go!).
-  - `try_sign_with_rng(&mut rng, msg)` (`RandomizedSigner` — recommended primary API, hedging against nonce/fault attacks with fresh 48B/64B `aux_rand`).
+  - `try_sign_with_rng(&mut rng, msg)` (`RandomizedSigner` — recommended primary API, hedging the nonce against a weak or repeated derivation input with fresh 48B/64B `aux_rand`; it does **not** verify the signature, see `sign_with_aux_verified` for the fault countermeasure).
   - `sign_with_aux(msg: &[u8], aux_rand: &[u8; FIELD_LEN]) -> Result<Signature, Error>`.
   - `sign_deterministic(msg: &[u8]) -> Result<Signature, Error>` (`Signer::try_sign`).
 - **`VerifyingKey`**:

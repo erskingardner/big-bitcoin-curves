@@ -1,5 +1,9 @@
 //! Fuzz target: differential check of field arithmetic, GLV split bounds, and
 //! constant-time vs variable-time scalar multiplication against `num-bigint`.
+//!
+//! The field checks run against whichever backend the crate was built with (`solinas`
+//! by default on 64-bit targets); build with
+//! `RUSTFLAGS='--cfg finneycurves_backend="bigint"'` (or `"fiat"`) to fuzz the others.
 
 #![no_main]
 
@@ -23,6 +27,68 @@ fn parse_hex(s: &str) -> BigUint {
     BigUint::parse_bytes(s.as_bytes(), 16).unwrap()
 }
 
+/// Differential check of every base-field operation against `num-bigint`, including
+/// results that are zero by construction (`a - a`, `a * b - b * a`, ...), which exercise the
+/// non-canonical internal representations of the special-form backend.
+macro_rules! check_field {
+    ($m:ident, $p:expr, $a_raw:expr, $a_big:expr, $b_big:expr, $fe_a:expr, $fe_b:expr) => {{
+        type Fe = $m::FieldElement;
+        let p: &BigUint = $p;
+        let (a, b): (&BigUint, &BigUint) = ($a_big, $b_big);
+        let (fa, fb): (Fe, Fe) = ($fe_a, $fe_b);
+        let big = |fe: Fe| BigUint::from_bytes_be(fe.to_bytes().as_slice());
+
+        assert_eq!(big(fa + fb), (a + b) % p);
+        assert_eq!(big(fa - fb), (p + a - b) % p);
+        assert_eq!(big(fb - fa), (p + b - a) % p);
+        assert_eq!(big(-fa), (p - a) % p);
+        assert_eq!(big(fa * fb), (a * b) % p);
+        assert_eq!(big(fa.square()), (a * a) % p);
+        assert_eq!(big(fa.double()), (a + a) % p);
+        assert_eq!(big((fa + fb) * (fa - fb)), ((a + b) * (p + a - b)) % p);
+
+        for zero in [
+            fa - fa,
+            fa + (-fa),
+            fa * fb - fb * fa,
+            (fa + fb).square() - fa.square() - fb.square() - (fa * fb).double(),
+        ] {
+            assert!(bool::from(zero.is_zero()));
+            assert_eq!(zero, Fe::ZERO);
+            assert!(zero.to_bytes().iter().all(|byte| *byte == 0));
+        }
+        assert_eq!(bool::from(fa.is_zero()), a.bits() == 0);
+        assert_eq!(bool::from(fa.is_odd()), a.bit(0));
+        assert_eq!(fa == fb, a == b);
+
+        // Inversion against Fermat's little theorem.
+        match fa.invert().into_option() {
+            Some(inv) => assert_eq!(big(inv), a.modpow(&(p - 2u32), p)),
+            None => assert_eq!(a.bits(), 0),
+        }
+
+        // Square roots exist exactly for quadratic residues, and the principal root
+        // `a^((p + 1) / 4)` is returned.
+        let root = a.modpow(&((p + 1u32) >> 2), p);
+        let is_square = (&root * &root) % p == *a;
+        match fa.sqrt().into_option() {
+            Some(r) => {
+                assert!(is_square);
+                assert_eq!(big(r), root);
+            }
+            None => assert!(!is_square),
+        }
+
+        // Canonical decoding and total reduction of the raw (possibly `>= p`) input.
+        let raw = BigUint::from_bytes_be($a_raw);
+        assert_eq!(
+            bool::from(Fe::from_bytes(&(*$a_raw).into()).is_some()),
+            raw < *p
+        );
+        assert_eq!(big(Fe::reduce_bytes($a_raw)), raw % p);
+    }};
+}
+
 fuzz_target!(|inp: DiffInput| {
     // 1. Finney-384 differential field, GLV split, and scalar multiplication agreement
     {
@@ -41,14 +107,7 @@ fuzz_target!(|inp: DiffInput| {
 
         let fe_a = finney384::FieldElement::from_bytes(&a_bytes.into()).unwrap();
         let fe_b = finney384::FieldElement::from_bytes(&b_bytes.into()).unwrap();
-        let prod_big = (&a_big * &b_big) % &p;
-        assert_eq!(
-            BigUint::from_bytes_be((fe_a * fe_b).to_bytes().as_slice()),
-            prod_big
-        );
-        if let Some(inv) = fe_a.invert().into_option() {
-            assert_eq!(fe_a * inv, finney384::FieldElement::ONE);
-        }
+        check_field!(finney384, &p, &inp.a384, &a_big, &b_big, fe_a, fe_b);
 
         let ka = <finney384::Scalar as Reduce<finney384::FieldBytes>>::reduce(&inp.a384.into());
         let kb = <finney384::Scalar as Reduce<finney384::FieldBytes>>::reduce(&inp.b384.into());
@@ -102,14 +161,7 @@ fuzz_target!(|inp: DiffInput| {
 
         let fe_a = finney512::FieldElement::from_bytes(&a_bytes.into()).unwrap();
         let fe_b = finney512::FieldElement::from_bytes(&b_bytes.into()).unwrap();
-        let prod_big = (&a_big * &b_big) % &p;
-        assert_eq!(
-            BigUint::from_bytes_be((fe_a * fe_b).to_bytes().as_slice()),
-            prod_big
-        );
-        if let Some(inv) = fe_a.invert().into_option() {
-            assert_eq!(fe_a * inv, finney512::FieldElement::ONE);
-        }
+        check_field!(finney512, &p, &inp.a512, &a_big, &b_big, fe_a, fe_b);
 
         let ka = <finney512::Scalar as Reduce<finney512::FieldBytes>>::reduce(&inp.a512.into());
         let kb = <finney512::Scalar as Reduce<finney512::FieldBytes>>::reduce(&inp.b512.into());

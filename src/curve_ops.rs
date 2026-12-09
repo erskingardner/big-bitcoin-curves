@@ -17,21 +17,24 @@ macro_rules! impl_curve_ops {
     ) => {
         mod ops_impl {
             use super::{
-                AffinePoint, BETA, FieldBytes, FieldElement, GENERATOR_X, GENERATOR_Y,
-                ProjectivePoint, Scalar, endomorphism_projective, glv::decompose_scalar, $curve,
-                $uint,
+                AffinePoint, BETA, EQUATION_B, FieldBytes, FieldElement, GENERATOR_X,
+                GENERATOR_Y, ProjectivePoint, Scalar, endomorphism_affine,
+                endomorphism_projective, glv::decompose_scalar, $curve, $uint,
             };
             use elliptic_curve::{
                 ops::Double,
-                point::{AffineCoordinates, DecompressPoint},
+                point::AffineCoordinates,
                 scalar::IsHigh,
                 subtle::{Choice, ConditionallySelectable, ConstantTimeEq, CtOption},
             };
+            use zeroize::Zeroize;
             use primeorder::{LookupTable, MulBackend, Radix16Decomposition, Radix16Digits};
 
             /// Number of 8-nibble-spaced (32-bit) radix-16 windows in the compile-time
-            /// basepoint table (`($field_len / 4) + 1`: 13 windows = 9.9 KiB for Finney-384,
-            /// 17 windows = 17.4 KiB for Finney-512, fitting inside L1 data cache).
+            /// basepoint table: `($field_len / 4) + 1`, i.e. 13 windows (104 affine points)
+            /// for Finney-384 and 17 windows (136 affine points) for Finney-512. With the
+            /// default `solinas` field that is 11.4 KiB / 19.1 KiB (9.75 KiB / 17.0 KiB with
+            /// the Montgomery backends), small enough for a 32 KiB L1 data cache.
             const BASEPOINT_WINDOWS: usize = ($field_len / 4) + 1;
             const TOTAL_TABLE_POINTS: usize = BASEPOINT_WINDOWS * 8;
 
@@ -239,19 +242,37 @@ macro_rules! impl_curve_ops {
             static ODD_G_TABLE: [(FieldElement, FieldElement); 8] = build_odd_g_table();
             static ODD_PHI_G_TABLE: [(FieldElement, FieldElement); 8] = build_odd_phi_g_table();
 
+            /// Convert one coordinate of an [`AffinePoint`] back into a [`FieldElement`].
+            ///
+            /// `AffinePoint::x()` / `y()` always serialize a canonical value (`< p`), so the
+            /// reduction is the identity map here. Using the total `reduce_bytes` instead of
+            /// the fallible `from_bytes` keeps every caller free of unreachable panic paths.
+            #[inline]
+            pub(crate) fn coord_fe(bytes: &FieldBytes) -> FieldElement {
+                FieldElement::reduce_bytes(&(*bytes).into())
+            }
+
             /// Constant-time signed lookup into an 8-entry affine window (`digit in -8..=8`).
+            ///
+            /// Returns the raw coordinates `(x, y)` of `digit * B_w` together with a flag that
+            /// is set when `digit == 0` (in which case the coordinates are `(0, 0)` and must be
+            /// ignored by the caller).
             ///
             /// Scans all 8 entries unconditionally using [`subtle::ConstantTimeEq`] and
             /// [`subtle::ConditionallySelectable`] — no secret-dependent branches or array
             /// indices. `core::hint::black_box` wraps the arithmetic sign mask so LLVM cannot
             /// convert two's-complement magnitude extraction into a branch, complementing
             /// `subtle::Choice`'s internal `black_box` optimization barrier.
+            ///
+            /// The table entries are compile-time constants that are known to be on the curve
+            /// (checked by the unit tests of this module), so, like libsecp256k1's
+            /// `ecmult_gen`, the lookup does not re-validate the selected point.
             #[allow(clippy::cast_sign_loss)]
             #[inline]
             fn select_window_ct(
                 window: &[(FieldElement, FieldElement); 8],
                 digit: i8,
-            ) -> AffinePoint {
+            ) -> (FieldElement, FieldElement, Choice) {
                 debug_assert!((-8..=8).contains(&digit));
 
                 let sign_mask = core::hint::black_box(digit >> 7);
@@ -272,11 +293,175 @@ macro_rules! impl_curve_ops {
                 let neg_y = -y;
                 y.conditional_assign(&neg_y, is_neg);
 
-                // When `digit == 0`, `(x, y) == (0, 0)` fails `y^2 == x^3 + 7`, so
-                // `from_coordinates` yields `is_some = Choice(0)` and `unwrap_or` selects
-                // `AffinePoint::IDENTITY` branchlessly via `ConditionallySelectable`.
-                AffinePoint::from_coordinates(&x.to_bytes(), &y.to_bytes())
-                    .unwrap_or(AffinePoint::IDENTITY)
+                (x, y, abs_digit.ct_eq(&0))
+            }
+
+            /// `3 * b = 21`, the curve constant of the complete `a = 0` formulas.
+            const B3: FieldElement = FieldElement::from_u64(21);
+
+            /// Homogeneous projective point `(X : Y : Z)` (affine `(X/Z, Y/Z)`, identity
+            /// `(0 : 1 : 0)`) used by the constant-time fixed-base multiplication.
+            ///
+            /// The arithmetic is a line-by-line port of the complete, exception-free `a = 0`
+            /// formulas of Renes-Costello-Batina 2015 (Algorithms 7-9) — the same formulas
+            /// `primeorder` implements for [`ProjectivePoint`]. Having them here lets the
+            /// accumulators take table entries straight from their coordinates: `primeorder`
+            /// offers no way to build a point from coordinates without re-checking the curve
+            /// equation, which used to cost two field decodings and an on-curve check per
+            /// table lookup. The unit tests of this module compare every operation with
+            /// `primeorder`.
+            #[derive(Copy, Clone)]
+            pub(crate) struct CtProj {
+                x: FieldElement,
+                y: FieldElement,
+                z: FieldElement,
+            }
+
+            impl CtProj {
+                const IDENTITY: Self = Self {
+                    x: FieldElement::ZERO,
+                    y: FieldElement::ONE,
+                    z: FieldElement::ZERO,
+                };
+
+                /// Complete addition (Renes-Costello-Batina 2015, Algorithm 7).
+                #[inline]
+                fn add(&self, rhs: &Self) -> Self {
+                    let t0 = self.x * rhs.x; // 1
+                    let t1 = self.y * rhs.y; // 2
+                    let t2 = self.z * rhs.z; // 3
+                    let t3 = self.x + self.y; // 4
+                    let t4 = rhs.x + rhs.y; // 5
+                    let t3 = t3 * t4; // 6
+                    let t4 = t0 + t1; // 7
+                    let t3 = t3 - t4; // 8
+                    let t4 = self.y + self.z; // 9
+                    let x3 = rhs.y + rhs.z; // 10
+                    let t4 = t4 * x3; // 11
+                    let x3 = t1 + t2; // 12
+                    let t4 = t4 - x3; // 13
+                    let x3 = self.x + self.z; // 14
+                    let y3 = rhs.x + rhs.z; // 15
+                    let x3 = x3 * y3; // 16
+                    let y3 = t0 + t2; // 17
+                    let y3 = x3 - y3; // 18
+                    let x3 = t0.double(); // 19
+                    let t0 = x3 + t0; // 20
+                    let t2 = B3 * t2; // 21
+                    let z3 = t1 + t2; // 22
+                    let t1 = t1 - t2; // 23
+                    let y3 = B3 * y3; // 24
+                    let x3 = t4 * y3; // 25
+                    let t2 = t3 * t1; // 26
+                    let x3 = t2 - x3; // 27
+                    let y3 = y3 * t0; // 28
+                    let t1 = t1 * z3; // 29
+                    let y3 = t1 + y3; // 30
+                    let t0 = t0 * t3; // 31
+                    let z3 = z3 * t4; // 32
+                    let z3 = z3 + t0; // 33
+                    Self {
+                        x: x3,
+                        y: y3,
+                        z: z3,
+                    }
+                }
+
+                /// Complete mixed addition of the affine point `(qx, qy)`
+                /// (Renes-Costello-Batina 2015, Algorithm 8).
+                ///
+                /// When `skip` is set the coordinates are ignored and `self` is returned
+                /// unchanged, in constant time: the formula has no representation of the
+                /// identity as an affine operand.
+                #[inline]
+                fn add_affine(&self, qx: &FieldElement, qy: &FieldElement, skip: Choice) -> Self {
+                    let t0 = self.x * *qx; // 1
+                    let t1 = self.y * *qy; // 2
+                    let t3 = *qx + *qy; // 3
+                    let t4 = self.x + self.y; // 4
+                    let t3 = t3 * t4; // 5
+                    let t4 = t0 + t1; // 6
+                    let t3 = t3 - t4; // 7
+                    let t4 = *qy * self.z; // 8
+                    let t4 = t4 + self.y; // 9
+                    let y3 = *qx * self.z; // 10
+                    let y3 = y3 + self.x; // 11
+                    let x3 = t0.double(); // 12
+                    let t0 = x3 + t0; // 13
+                    let t2 = B3 * self.z; // 14
+                    let z3 = t1 + t2; // 15
+                    let t1 = t1 - t2; // 16
+                    let y3 = B3 * y3; // 17
+                    let x3 = t4 * y3; // 18
+                    let t2 = t3 * t1; // 19
+                    let x3 = t2 - x3; // 20
+                    let y3 = y3 * t0; // 21
+                    let t1 = t1 * z3; // 22
+                    let y3 = t1 + y3; // 23
+                    let t0 = t0 * t3; // 24
+                    let z3 = z3 * t4; // 25
+                    let z3 = z3 + t0; // 26
+                    Self {
+                        x: FieldElement::conditional_select(&x3, &self.x, skip),
+                        y: FieldElement::conditional_select(&y3, &self.y, skip),
+                        z: FieldElement::conditional_select(&z3, &self.z, skip),
+                    }
+                }
+
+                /// Exception-free doubling (Renes-Costello-Batina 2015, Algorithm 9).
+                #[inline]
+                fn double(&self) -> Self {
+                    let t0 = self.y.square(); // 1
+                    let z3 = t0.double(); // 2
+                    let z3 = z3.double(); // 3
+                    let z3 = z3.double(); // 4
+                    let t1 = self.y * self.z; // 5
+                    let t2 = self.z.square(); // 6
+                    let t2 = B3 * t2; // 7
+                    let x3 = t2 * z3; // 8
+                    let y3 = t0 + t2; // 9
+                    let z3 = t1 * z3; // 10
+                    let t1 = t2.double(); // 11
+                    let t2 = t1 + t2; // 12
+                    let t0 = t0 - t2; // 13
+                    let y3 = t0 * y3; // 14
+                    let y3 = x3 + y3; // 15
+                    let t1 = self.x * self.y; // 16
+                    let x3 = t0 * t1; // 17
+                    let x3 = x3.double(); // 18
+                    Self {
+                        x: x3,
+                        y: y3,
+                        z: z3,
+                    }
+                }
+
+                /// Normalize with one constant-time field inversion.
+                ///
+                /// The result goes through `AffinePoint::from_coordinates`, so the single point
+                /// that leaves this type is checked against the curve equation. The identity
+                /// (`Z == 0`) normalizes to `(0, 0)`, which is off the curve, and therefore maps
+                /// to [`AffinePoint::IDENTITY`] without a branch.
+                #[inline]
+                #[allow(
+                    clippy::wrong_self_convention,
+                    reason = "by-value `self` would copy secret coordinates to an unwiped stack slot"
+                )]
+                fn to_affine(&self) -> AffinePoint {
+                    let z_inv = self.z.invert().unwrap_or(FieldElement::ZERO);
+                    let x = self.x * z_inv;
+                    let y = self.y * z_inv;
+                    AffinePoint::from_coordinates(&x.to_bytes(), &y.to_bytes())
+                        .unwrap_or(AffinePoint::IDENTITY)
+                }
+            }
+
+            impl Zeroize for CtProj {
+                fn zeroize(&mut self) {
+                    self.x.zeroize();
+                    self.y.zeroize();
+                    self.z.zeroize();
+                }
             }
 
             /// Variable-time `a = 0` Jacobian point `(X : Y : Z)` representing `(X/Z^2, Y/Z^3)`
@@ -445,6 +630,77 @@ macro_rules! impl_curve_ops {
                 *acc = acc.add_affine(&x, &y);
             }
 
+            /// Constant-time fixed-base scalar multiplication `k * G` in the crate-local
+            /// projective representation (shared core of [`mul_base_ct`] and friends).
+            ///
+            /// - Decomposes `k` into fixed-length signed radix-16 digits (`[-8, 8]`).
+            /// - Scans every entry of each 8-point window in `BASEPOINT_TABLE` with
+            ///   `subtle` conditional selection and an explicit `black_box` sign mask.
+            /// - Routes the 8 nibbles of each 32-bit group into 8 projective accumulators
+            ///   and combines them via 7 fixed 4-doubling Horner steps using the complete
+            ///   `a = 0` formulas (`Renes-Costello-Batina 2015`, Algorithms 7–9).
+            /// - Table entries are added from their coordinates without re-validation; the
+            ///   result is validated once when it is normalized.
+            fn mul_base_ct_proj(k: &Scalar) -> CtProj {
+                let digits = Radix16Decomposition::<Radix16Digits<$curve>>::new(k);
+                let mut acc = [CtProj::IDENTITY; 8];
+
+                let (mut x, mut y, skip) =
+                    select_window_ct(&BASEPOINT_TABLE[$field_len / 4], digits[$field_len * 2]);
+                acc[0] = acc[0].add_affine(&x, &y, skip);
+
+                for w in (0..($field_len / 4)).rev() {
+                    let window = &BASEPOINT_TABLE[w];
+                    for r in 0..8 {
+                        let skip;
+                        (x, y, skip) = select_window_ct(window, digits[w * 8 + r]);
+                        acc[r] = acc[r].add_affine(&x, &y, skip);
+                    }
+                }
+
+                let mut sum = acc[7];
+                for r in (0..7).rev() {
+                    for _ in 0..4 {
+                        sum = sum.double();
+                    }
+                    sum = sum.add(&acc[r]);
+                }
+
+                // The partial sums and the last selected entry depend on the scalar.
+                acc.iter_mut().for_each(Zeroize::zeroize);
+                x.zeroize();
+                y.zeroize();
+                sum
+            }
+
+            /// Constant-time fixed-base scalar multiplication `k * G`, normalized to an
+            /// [`AffinePoint`] (`AffinePoint::IDENTITY` when `k == 0`).
+            ///
+            /// # Constant-Time Properties
+            /// See [`mul_base_ct`]; this is the same computation without the conversion back
+            /// to projective coordinates. Prefer it when the affine result is what is needed
+            /// (public keys, nonce points).
+            #[must_use]
+            pub fn mul_base_ct_affine(k: &Scalar) -> AffinePoint {
+                let mut sum = mul_base_ct_proj(k);
+                let out = sum.to_affine();
+                sum.zeroize();
+                out
+            }
+
+            /// Constant-time `k * G + P` for an affine `P`, normalized with a single field
+            /// inversion (`P` may be [`AffinePoint::IDENTITY`]).
+            #[cfg(any(feature = "schnorr", test))]
+            #[must_use]
+            pub(crate) fn mul_base_ct_add_affine(k: &Scalar, p: &AffinePoint) -> AffinePoint {
+                let mut sum = mul_base_ct_proj(k);
+                let out = sum
+                    .add_affine(&coord_fe(&p.x()), &coord_fe(&p.y()), p.is_identity())
+                    .to_affine();
+                sum.zeroize();
+                out
+            }
+
             /// Constant-time fixed-base scalar multiplication `k * G`.
             ///
             /// # Constant-Time Properties
@@ -452,32 +708,15 @@ macro_rules! impl_curve_ops {
             /// - Scans every entry of each 8-point window in `BASEPOINT_TABLE` with
             ///   `subtle` conditional selection and an explicit `black_box` sign mask.
             /// - Routes the 8 nibbles of each 32-bit group into 8 projective accumulators
-            ///   and combines them via 7 fixed 4-doubling Horner steps using `primeorder`'s
-            ///   complete `a = 0` formulas (`Renes-Costello-Batina 2015`, Algorithms 7–9).
+            ///   and combines them via 7 fixed 4-doubling Horner steps using the complete
+            ///   `a = 0` formulas (`Renes-Costello-Batina 2015`, Algorithms 7–9).
+            ///
+            /// The result is normalized internally (one constant-time field inversion), so
+            /// callers that want affine coordinates should call [`mul_base_ct_affine`] and
+            /// skip the second inversion `to_affine()` would spend here.
             #[must_use]
             pub fn mul_base_ct(k: &Scalar) -> ProjectivePoint {
-                let digits = Radix16Decomposition::<Radix16Digits<$curve>>::new(k);
-                let mut acc = [ProjectivePoint::IDENTITY; 8];
-                acc[0] = ProjectivePoint::from(select_window_ct(
-                    &BASEPOINT_TABLE[$field_len / 4],
-                    digits[$field_len * 2],
-                ));
-
-                for w in (0..($field_len / 4)).rev() {
-                    let window = &BASEPOINT_TABLE[w];
-                    for r in 0..8 {
-                        acc[r] += select_window_ct(window, digits[w * 8 + r]);
-                    }
-                }
-
-                let mut sum = acc[7];
-                for r in (0..7).rev() {
-                    for _ in 0..4 {
-                        sum = Double::double(&sum);
-                    }
-                    sum += acc[r];
-                }
-                sum
+                ProjectivePoint::from(mul_base_ct_affine(k))
             }
 
             /// Variable-time fixed-base scalar multiplication `k * G` returning [`VartimeJac`].
@@ -527,8 +766,44 @@ macro_rules! impl_curve_ops {
             /// - Signs are folded into `P` and `phi(P)` via `subtle::ConditionallySelectable`.
             /// - Every iteration executes 4 complete doublings and 2 masked `LookupTable::select`
             ///   complete additions (`HALF_NIBBLES` rounds total, halving the doublings).
+            ///
+            /// The endomorphism image `phi(P) = (beta * x, y)` needs affine coordinates, so this
+            /// projective entry point spends one field inversion normalizing `point` first.
+            /// Callers that already hold an [`AffinePoint`] should use [`mul_ct_affine`].
+            ///
+            /// # Prefer This Over the `*` Operator
+            /// `ProjectivePoint * Scalar` is constant-time as well, but it is implemented inside
+            /// `primeorder`, whose `MulBackend` lets a curve replace multiplication by the
+            /// generator only. The operator therefore uses neither the endomorphism (it does
+            /// about twice the doublings of this function) nor, for
+            /// `ProjectivePoint::GENERATOR * k`, the basepoint table. Use `mul_ct` /
+            /// [`mul_ct_affine`] for `k * P`, and [`mul_base_ct`] / [`mul_base_ct_affine`] or
+            /// `ProjectivePoint::mul_by_generator` for `k * G`.
             #[must_use]
             pub fn mul_ct(point: &ProjectivePoint, k: &Scalar) -> ProjectivePoint {
+                mul_ct_with_phi(point, &endomorphism_projective(point), k)
+            }
+
+            /// Constant-time variable-base scalar multiplication `k * P` for an affine `P`.
+            ///
+            /// Identical to [`mul_ct`] except that `phi(P)` is formed directly from the affine
+            /// coordinates, which saves the field inversion [`mul_ct`] needs for a projective
+            /// input. `AffinePoint::IDENTITY` maps to `ProjectivePoint::IDENTITY`.
+            #[must_use]
+            pub fn mul_ct_affine(point: &AffinePoint, k: &Scalar) -> ProjectivePoint {
+                mul_ct_with_phi(
+                    &ProjectivePoint::from(*point),
+                    &ProjectivePoint::from(endomorphism_affine(point)),
+                    k,
+                )
+            }
+
+            /// Shared GLV ladder for [`mul_ct`] / [`mul_ct_affine`]: `p_phi` must be `phi(point)`.
+            fn mul_ct_with_phi(
+                point: &ProjectivePoint,
+                p_phi: &ProjectivePoint,
+                k: &Scalar,
+            ) -> ProjectivePoint {
                 let (r1, r2) = decompose_scalar(k);
                 let r1_neg = r1.is_high();
                 let r2_neg = r2.is_high();
@@ -537,8 +812,7 @@ macro_rules! impl_curve_ops {
                 let r2_abs = Scalar::conditional_select(&r2, &-r2, r2_neg);
 
                 let p1 = ProjectivePoint::conditional_select(point, &-(*point), r1_neg);
-                let p_phi = endomorphism_projective(point);
-                let p2 = ProjectivePoint::conditional_select(&p_phi, &-p_phi, r2_neg);
+                let p2 = ProjectivePoint::conditional_select(p_phi, &-(*p_phi), r2_neg);
 
                 let table1 = LookupTable::new(p1);
                 let table2 = LookupTable::new(p2);
@@ -591,10 +865,14 @@ macro_rules! impl_curve_ops {
             /// Build the 8 affine odd multiples `[1P, 3P, 5P, 7P, 9P, 11P, 13P, 15P]` of a valid
             /// non-identity affine point `(px, py)` using Jacobian increments and a single
             /// 7-element Montgomery batch inversion (`invert_vartime_fast`).
+            ///
+            /// Returns `None` only if one of `3P, 5P, ..., 15P` is the identity, which cannot
+            /// happen for a point on these prime-order curves; callers then take the exact
+            /// complete-formula path ([`lincomb_complete`]) instead of panicking.
             fn build_odd_affine_table(
                 px: FieldElement,
                 py: FieldElement,
-            ) -> [(FieldElement, FieldElement); 8] {
+            ) -> Option<[(FieldElement, FieldElement); 8]> {
                 let p1 = VartimeJac::from_affine_xy(px, py);
                 let p2 = p1.double();
 
@@ -616,10 +894,7 @@ macro_rules! impl_curve_ops {
                     idx += 1;
                 }
 
-                let mut inv_acc = prefix[6]
-                    .invert_vartime_fast()
-                    .into_option()
-                    .expect("odd multiples 3P..=15P of prime-order point are finite");
+                let mut inv_acc = prefix[6].invert_vartime_fast().into_option()?;
 
                 let mut tbl = [(px, py); 8];
                 let mut k = 7usize;
@@ -636,7 +911,29 @@ macro_rules! impl_curve_ops {
                     let z_inv3 = z_inv2 * z_inv;
                     tbl[k + 1] = (jac_odd[k].x * z_inv2, jac_odd[k].y * z_inv3);
                 }
-                tbl
+                Some(tbl)
+            }
+
+            /// Exact `sum(k_i * P_i)` on `primeorder`'s complete formulas (variable time in the
+            /// scalars), returned as a [`VartimeJac`].
+            ///
+            /// This is the total fallback behind the fast w-NAF engines: it is only taken if
+            /// [`build_odd_affine_table`] reports a degenerate table, which a valid
+            /// [`AffinePoint`] on a prime-order curve never produces. It exists so that those
+            /// engines have no panic path and never return a silently wrong point.
+            #[cold]
+            #[inline(never)]
+            fn lincomb_complete(terms: &[(Scalar, AffinePoint)]) -> VartimeJac {
+                let mut sum = ProjectivePoint::IDENTITY;
+                for (k, p) in terms {
+                    sum += ProjectivePoint::from(*p) * *k;
+                }
+                let sum = sum.to_affine();
+                if bool::from(sum.is_identity()) {
+                    VartimeJac::INFINITY
+                } else {
+                    VartimeJac::from_affine_xy(coord_fe(&sum.x()), coord_fe(&sum.y()))
+                }
             }
 
             #[inline]
@@ -655,6 +952,27 @@ macro_rules! impl_curve_ops {
                     qy = -qy;
                 }
                 *acc = acc.add_affine(&qx, &qy);
+            }
+
+            /// Same as [`add_wnaf_affine`] for the endomorphism image of the table:
+            /// `phi(x, y) = (BETA * x, y)` is applied to the selected entry on the fly.
+            #[cfg(feature = "schnorr")]
+            #[inline]
+            fn add_wnaf_phi_affine(
+                acc: &mut VartimeJac,
+                tbl: &[(FieldElement, FieldElement); 8],
+                stream_neg: bool,
+                d: i8,
+            ) {
+                if d == 0 {
+                    return;
+                }
+                let idx = (d.unsigned_abs() as usize) >> 1;
+                let (qx, mut qy) = tbl[idx];
+                if (d < 0) ^ stream_neg {
+                    qy = -qy;
+                }
+                *acc = acc.add_affine(&(qx * BETA), &qy);
             }
 
             /// Internal Jacobian computation of `a * P + b * G` (stopping before final `Z` inversion).
@@ -690,14 +1008,12 @@ macro_rules! impl_curve_ops {
                     return VartimeJac::INFINITY;
                 }
 
-                let px = FieldElement::from_bytes(&p.x())
-                    .into_option()
-                    .expect("non-identity AffinePoint has canonical x");
-                let py = FieldElement::from_bytes(&p.y())
-                    .into_option()
-                    .expect("non-identity AffinePoint has canonical y");
+                let px = coord_fe(&p.x());
+                let py = coord_fe(&p.y());
 
-                let tbl_p1 = build_odd_affine_table(px, py);
+                let Some(tbl_p1) = build_odd_affine_table(px, py) else {
+                    return lincomb_complete(&[(*a, *p), (*b, AffinePoint::GENERATOR)]);
+                };
                 let mut tbl_p2 = [(FieldElement::ZERO, FieldElement::ZERO); 8];
                 if l_a2 > 0 {
                     let mut i = 0usize;
@@ -728,11 +1044,132 @@ macro_rules! impl_curve_ops {
                 acc
             }
 
-            /// Variable-time two-variable-point linear combination `a * P + b * Q` in Jacobian
-            /// coordinates using 4-stream GLV + width-5 w-NAF + Strauss interleaving.
+            /// Number of variable points one shared-doubling Strauss pass prepares on the stack.
             ///
-            /// Used by zero-`alloc` Schnorr batch verification and MuSig2 nonce/partial-sig ops.
+            /// Each prepared point holds an 8-entry affine table and two w-NAF digit strings:
+            /// about 1.3 KiB for Finney-384 and 1.7 KiB for Finney-512 with the default field
+            /// backend, so one pass uses roughly 10 KiB / 14 KiB of stack. Batch verification
+            /// feeds two points per signature (`R_i` and `P_i`): one pass covers four signatures.
             #[cfg(feature = "schnorr")]
+            pub(crate) const STRAUSS_POINTS: usize = 8;
+
+            /// One term `k * P` prepared for a Strauss pass.
+            #[cfg(feature = "schnorr")]
+            #[derive(Copy, Clone)]
+            struct StraussTerm {
+                /// `[1P, 3P, ..., 15P]` in affine coordinates.
+                table: [(FieldElement, FieldElement); 8],
+                /// Width-5 w-NAF digits of `|k1|` and `|k2|`, where `k = k1 + k2 * lambda`.
+                naf1: [i8; $wnaf_buf_len],
+                naf2: [i8; $wnaf_buf_len],
+                len1: usize,
+                len2: usize,
+                neg1: bool,
+                neg2: bool,
+            }
+
+            #[cfg(feature = "schnorr")]
+            impl StraussTerm {
+                /// A term that contributes nothing (`k == 0` or `P == O`).
+                const INACTIVE: Self = Self {
+                    table: [(FieldElement::ZERO, FieldElement::ZERO); 8],
+                    naf1: [0i8; $wnaf_buf_len],
+                    naf2: [0i8; $wnaf_buf_len],
+                    len1: 0,
+                    len2: 0,
+                    neg1: false,
+                    neg2: false,
+                };
+
+                /// Split `k` with the GLV endomorphism, recode both halves and build the odd
+                /// multiples of `P`.
+                ///
+                /// Returns `None` only when the table is degenerate, which a valid point of a
+                /// prime-order curve never produces (see [`build_odd_affine_table`]).
+                fn new(k: &Scalar, p: &AffinePoint) -> Option<Self> {
+                    if bool::from(k.is_zero()) || bool::from(p.is_identity()) {
+                        return Some(Self::INACTIVE);
+                    }
+                    let (k1, k2) = decompose_scalar(k);
+                    let neg1 = bool::from(k1.is_high());
+                    let neg2 = bool::from(k2.is_high());
+                    let (naf1, len1) = encode_wnaf5((if neg1 { -k1 } else { k1 }).to_canonical());
+                    let (naf2, len2) = encode_wnaf5((if neg2 { -k2 } else { k2 }).to_canonical());
+                    let table = build_odd_affine_table(coord_fe(&p.x()), coord_fe(&p.y()))?;
+                    Some(Self {
+                        table,
+                        naf1,
+                        naf2,
+                        len1,
+                        len2,
+                        neg1,
+                        neg2,
+                    })
+                }
+            }
+
+            /// One Strauss pass over at most [`STRAUSS_POINTS`] terms: every term contributes
+            /// two GLV half-width w-NAF streams, and all streams share a single doubling chain.
+            #[cfg(feature = "schnorr")]
+            fn strauss_pass(terms: &[(Scalar, AffinePoint)]) -> VartimeJac {
+                debug_assert!(terms.len() <= STRAUSS_POINTS);
+
+                let mut prepared = [StraussTerm::INACTIVE; STRAUSS_POINTS];
+                let mut max_len = 0usize;
+                for (slot, (k, p)) in prepared.iter_mut().zip(terms) {
+                    let Some(term) = StraussTerm::new(k, p) else {
+                        return lincomb_complete(terms);
+                    };
+                    max_len = max_len.max(term.len1).max(term.len2);
+                    *slot = term;
+                }
+                let prepared = &prepared[..terms.len().min(STRAUSS_POINTS)];
+
+                let mut acc = VartimeJac::INFINITY;
+                let mut started = false;
+                for pos in (0..max_len).rev() {
+                    if started {
+                        acc = acc.double();
+                    }
+                    for term in prepared {
+                        let d1 = term.naf1[pos];
+                        let d2 = term.naf2[pos];
+                        if (d1 | d2) != 0 {
+                            add_wnaf_affine(&mut acc, &term.table, term.neg1, d1);
+                            add_wnaf_phi_affine(&mut acc, &term.table, term.neg2, d2);
+                            started = true;
+                        }
+                    }
+                }
+                acc
+            }
+
+            /// Variable-time multi-scalar multiplication `sum(k_i * P_i)` over affine points,
+            /// returned in Jacobian coordinates.
+            ///
+            /// Strauss interleaving in the style of libsecp256k1's `ecmult_multi_var`: GLV
+            /// decomposition and width-5 w-NAF per term, with the doublings shared by all terms
+            /// of a pass. Terms are processed [`STRAUSS_POINTS`] at a time, so any number of
+            /// terms is accepted without heap allocation.
+            ///
+            /// **Security Warning:** variable time; public inputs only.
+            #[cfg(feature = "schnorr")]
+            #[must_use]
+            pub(crate) fn lincomb_multi_affine_vartime_jac(
+                terms: &[(Scalar, AffinePoint)],
+            ) -> VartimeJac {
+                let mut total = VartimeJac::INFINITY;
+                for group in terms.chunks(STRAUSS_POINTS) {
+                    total = total.add_jac(&strauss_pass(group));
+                }
+                total
+            }
+
+            /// Variable-time two-variable-point linear combination `a * P + b * Q` in Jacobian
+            /// coordinates (one Strauss pass over two terms).
+            ///
+            /// Used by MuSig2 nonce aggregation and partial-signature verification.
+            #[cfg(any(feature = "musig2", all(test, feature = "schnorr")))]
             #[must_use]
             pub(crate) fn lincomb_two_affine_vartime_jac(
                 a: &Scalar,
@@ -740,106 +1177,7 @@ macro_rules! impl_curve_ops {
                 b: &Scalar,
                 q: &AffinePoint,
             ) -> VartimeJac {
-                let p_active = !bool::from(a.is_zero()) && !bool::from(p.is_identity());
-                let q_active = !bool::from(b.is_zero()) && !bool::from(q.is_identity());
-                if !p_active && !q_active {
-                    return VartimeJac::INFINITY;
-                }
-
-                let (w_a1, w_a2, l_a1, l_a2, a1_neg, a2_neg, tbl_p1, tbl_p2) = if p_active {
-                    let (a1_sc, a2_sc) = decompose_scalar(a);
-                    let n1 = bool::from(a1_sc.is_high());
-                    let n2 = bool::from(a2_sc.is_high());
-                    let u1 = (if n1 { -a1_sc } else { a1_sc }).to_canonical();
-                    let u2 = (if n2 { -a2_sc } else { a2_sc }).to_canonical();
-                    let (wa1, la1) = encode_wnaf5(u1);
-                    let (wa2, la2) = encode_wnaf5(u2);
-                    let px = FieldElement::from_bytes(&p.x())
-                        .into_option()
-                        .expect("non-identity AffinePoint has canonical x");
-                    let py = FieldElement::from_bytes(&p.y())
-                        .into_option()
-                        .expect("non-identity AffinePoint has canonical y");
-                    let t1 = build_odd_affine_table(px, py);
-                    let mut t2 = [(FieldElement::ZERO, FieldElement::ZERO); 8];
-                    if la2 > 0 {
-                        let mut i = 0usize;
-                        while i < 8 {
-                            t2[i] = (t1[i].0 * BETA, t1[i].1);
-                            i += 1;
-                        }
-                    }
-                    (wa1, wa2, la1, la2, n1, n2, t1, t2)
-                } else {
-                    (
-                        [0i8; $wnaf_buf_len],
-                        [0i8; $wnaf_buf_len],
-                        0usize,
-                        0usize,
-                        false,
-                        false,
-                        [(FieldElement::ZERO, FieldElement::ZERO); 8],
-                        [(FieldElement::ZERO, FieldElement::ZERO); 8],
-                    )
-                };
-
-                let (w_b1, w_b2, l_b1, l_b2, b1_neg, b2_neg, tbl_q1, tbl_q2) = if q_active {
-                    let (b1_sc, b2_sc) = decompose_scalar(b);
-                    let n1 = bool::from(b1_sc.is_high());
-                    let n2 = bool::from(b2_sc.is_high());
-                    let u1 = (if n1 { -b1_sc } else { b1_sc }).to_canonical();
-                    let u2 = (if n2 { -b2_sc } else { b2_sc }).to_canonical();
-                    let (wb1, lb1) = encode_wnaf5(u1);
-                    let (wb2, lb2) = encode_wnaf5(u2);
-                    let qx = FieldElement::from_bytes(&q.x())
-                        .into_option()
-                        .expect("non-identity AffinePoint has canonical x");
-                    let qy = FieldElement::from_bytes(&q.y())
-                        .into_option()
-                        .expect("non-identity AffinePoint has canonical y");
-                    let t1 = build_odd_affine_table(qx, qy);
-                    let mut t2 = [(FieldElement::ZERO, FieldElement::ZERO); 8];
-                    if lb2 > 0 {
-                        let mut i = 0usize;
-                        while i < 8 {
-                            t2[i] = (t1[i].0 * BETA, t1[i].1);
-                            i += 1;
-                        }
-                    }
-                    (wb1, wb2, lb1, lb2, n1, n2, t1, t2)
-                } else {
-                    (
-                        [0i8; $wnaf_buf_len],
-                        [0i8; $wnaf_buf_len],
-                        0usize,
-                        0usize,
-                        false,
-                        false,
-                        [(FieldElement::ZERO, FieldElement::ZERO); 8],
-                        [(FieldElement::ZERO, FieldElement::ZERO); 8],
-                    )
-                };
-
-                let max_len = l_a1.max(l_a2).max(l_b1).max(l_b2);
-                let mut acc = VartimeJac::INFINITY;
-                let mut started = false;
-                for pos in (0..max_len).rev() {
-                    if started {
-                        acc = acc.double();
-                    }
-                    let d1 = w_a1[pos];
-                    let d2 = w_a2[pos];
-                    let d3 = w_b1[pos];
-                    let d4 = w_b2[pos];
-                    if (d1 | d2 | d3 | d4) != 0 {
-                        add_wnaf_affine(&mut acc, &tbl_p1, a1_neg, d1);
-                        add_wnaf_affine(&mut acc, &tbl_p2, a2_neg, d2);
-                        add_wnaf_affine(&mut acc, &tbl_q1, b1_neg, d3);
-                        add_wnaf_affine(&mut acc, &tbl_q2, b2_neg, d4);
-                        started = true;
-                    }
-                }
-                acc
+                strauss_pass(&[(*a, *p), (*b, *q)])
             }
 
             /// Fast BIP-340-style Schnorr verification check on `R = minus_e * P + s * G`:
@@ -964,9 +1302,25 @@ macro_rules! impl_curve_ops {
                 x_arr.copy_from_slice(&bytes[1..]);
                 let x_fb: FieldBytes = x_arr.into();
 
-                let decompressed = AffinePoint::decompress(&x_fb, is_odd);
+                let decompressed = decompress(&x_fb, is_odd);
                 let pt = decompressed.unwrap_or(AffinePoint::IDENTITY);
                 CtOption::new(pt, tag_ok & decompressed.is_some())
+            }
+
+            /// Lift a canonical `x` to the curve point `(x, y)` on `y^2 = x^3 + 7` whose `y`
+            /// has the requested parity, in constant time.
+            ///
+            /// Uses the inherent [`FieldElement::sqrt`] (fixed addition chain) on every
+            /// backend, and returns the point through the validating
+            /// `AffinePoint::from_coordinates`.
+            fn decompress(x_bytes: &FieldBytes, y_is_odd: Choice) -> CtOption<AffinePoint> {
+                FieldElement::from_bytes(x_bytes).and_then(|x| {
+                    let rhs = x.square() * x + EQUATION_B;
+                    rhs.sqrt().and_then(|y| {
+                        let y = FieldElement::conditional_select(&y, &-y, y.is_odd() ^ y_is_odd);
+                        AffinePoint::from_coordinates(&x.to_bytes(), &y.to_bytes())
+                    })
+                })
             }
 
             /// Encode a finite [`AffinePoint`] as BIP-340 x-only bytes (big-endian `x`).
@@ -990,18 +1344,433 @@ macro_rules! impl_curve_ops {
             #[must_use]
             pub fn decode_xonly(bytes: &[u8; $field_len]) -> CtOption<AffinePoint> {
                 let x_fb: FieldBytes = (*bytes).into();
-                AffinePoint::decompress(&x_fb, Choice::from(0))
+                decompress(&x_fb, Choice::from(0))
+            }
+
+            #[cfg(test)]
+            mod tests {
+                extern crate std;
+
+                use super::*;
+                use elliptic_curve::{ops::Reduce, point::DecompressPoint};
+                use proptest::prelude::*;
+
+                fn scalar(bytes: &[u8; $field_len]) -> Scalar {
+                    <Scalar as Reduce<FieldBytes>>::reduce(&(*bytes).into())
+                }
+
+                /// Reference `k * G` through `primeorder`'s generic variable-base ladder, which
+                /// shares neither the basepoint table nor [`CtProj`] with the code under test.
+                fn reference_mul_base(k: &Scalar) -> AffinePoint {
+                    (ProjectivePoint::GENERATOR * *k).to_affine()
+                }
+
+                fn lift(p: &AffinePoint) -> CtProj {
+                    if bool::from(p.is_identity()) {
+                        CtProj::IDENTITY
+                    } else {
+                        CtProj {
+                            x: coord_fe(&p.x()),
+                            y: coord_fe(&p.y()),
+                            z: FieldElement::ONE,
+                        }
+                    }
+                }
+
+                /// Another representative of the same projective point (`Z != 1`).
+                fn rescale(p: &CtProj, f: &FieldElement) -> CtProj {
+                    CtProj {
+                        x: p.x * *f,
+                        y: p.y * *f,
+                        z: p.z * *f,
+                    }
+                }
+
+                /// Raw coordinates as the table lookup hands them over: `(0, 0)` plus the skip
+                /// flag for the identity.
+                fn raw(p: &AffinePoint) -> (FieldElement, FieldElement, Choice) {
+                    if bool::from(p.is_identity()) {
+                        (FieldElement::ZERO, FieldElement::ZERO, Choice::from(1))
+                    } else {
+                        (coord_fe(&p.x()), coord_fe(&p.y()), Choice::from(0))
+                    }
+                }
+
+                fn check_formulas(p: &AffinePoint, q: &AffinePoint, f1: &FieldElement, f2: &FieldElement) {
+                    let pp = ProjectivePoint::from(*p);
+                    let qq = ProjectivePoint::from(*q);
+                    let lp = rescale(&lift(p), f1);
+                    let lq = rescale(&lift(q), f2);
+
+                    assert_eq!(lp.to_affine(), *p);
+                    assert_eq!(lp.add(&lq).to_affine(), (pp + qq).to_affine());
+                    assert_eq!(lq.add(&lp).to_affine(), (pp + qq).to_affine());
+                    assert_eq!(lp.double().to_affine(), Double::double(&pp).to_affine());
+
+                    let (qx, qy, skip) = raw(q);
+                    assert_eq!(lp.add_affine(&qx, &qy, skip).to_affine(), (pp + qq).to_affine());
+                    // A set skip flag leaves the accumulator untouched whatever the operand is.
+                    let kept = lp.add_affine(&qx, &qy, Choice::from(1));
+                    assert_eq!((kept.x, kept.y, kept.z), (lp.x, lp.y, lp.z));
+                }
+
+                #[test]
+                fn precomputed_tables_hold_the_expected_curve_points() {
+                    // `BASEPOINT_TABLE[w][j] == (j + 1) * 2^(32 * w) * G`.
+                    let mut base = ProjectivePoint::GENERATOR;
+                    for window in &BASEPOINT_TABLE {
+                        let mut multiple = base;
+                        for (x, y) in window {
+                            let entry = AffinePoint::from_coordinates(&x.to_bytes(), &y.to_bytes())
+                                .expect("table entry is on the curve");
+                            assert_eq!(entry, multiple.to_affine());
+                            multiple += base;
+                        }
+                        for _ in 0..32 {
+                            base = Double::double(&base);
+                        }
+                    }
+
+                    // `ODD_G_TABLE[i] == (2 * i + 1) * G` and `ODD_PHI_G_TABLE[i] == phi(ODD_G_TABLE[i])`.
+                    let two_g = Double::double(&ProjectivePoint::GENERATOR);
+                    let mut odd = ProjectivePoint::GENERATOR;
+                    for (i, (x, y)) in ODD_G_TABLE.iter().enumerate() {
+                        let entry = AffinePoint::from_coordinates(&x.to_bytes(), &y.to_bytes())
+                            .expect("odd-multiple entry is on the curve");
+                        assert_eq!(entry, odd.to_affine());
+                        let (px, py) = &ODD_PHI_G_TABLE[i];
+                        let phi = AffinePoint::from_coordinates(&px.to_bytes(), &py.to_bytes())
+                            .expect("endomorphism image is on the curve");
+                        assert_eq!(phi, endomorphism_affine(&entry));
+                        odd += two_g;
+                    }
+                }
+
+                #[test]
+                fn complete_formulas_handle_every_special_case() {
+                    let g = AffinePoint::GENERATOR;
+                    let two_g = Double::double(&ProjectivePoint::GENERATOR).to_affine();
+                    let id = AffinePoint::IDENTITY;
+                    let points = [g, -g, two_g, -two_g, id];
+                    let f1 = FieldElement::from_u64(0x1234_5678_9abc_def1);
+                    let f2 = -FieldElement::from_u64(3);
+                    for p in &points {
+                        for q in &points {
+                            check_formulas(p, q, &FieldElement::ONE, &FieldElement::ONE);
+                            check_formulas(p, q, &f1, &f2);
+                        }
+                    }
+                    assert_eq!(CtProj::IDENTITY.to_affine(), id);
+                    assert_eq!(CtProj::IDENTITY.double().to_affine(), id);
+                }
+
+                #[test]
+                fn fixed_base_edge_scalars() {
+                    let edge = [Scalar::ZERO, Scalar::ONE, -Scalar::ONE, -Scalar::from(2u64)];
+                    let mut scalars = [Scalar::ZERO; 4 + 2 * $field_len];
+                    scalars[..4].copy_from_slice(&edge);
+                    // One non-zero radix-16 digit at a time, with both digit signs.
+                    let mut power = Scalar::ONE;
+                    for i in 0..$field_len {
+                        scalars[4 + 2 * i] = power * Scalar::from(7u64);
+                        scalars[5 + 2 * i] = power * Scalar::from(9u64);
+                        power *= Scalar::from(256u64);
+                    }
+                    for k in &scalars {
+                        let expected = reference_mul_base(k);
+                        assert_eq!(mul_base_ct_affine(k), expected);
+                        assert_eq!(mul_base_ct(k).to_affine(), expected);
+                        assert_eq!(mul_base_vartime(k).to_affine(), expected);
+                        // `k * G + P` for `P` in `{O, k * G, -(k * G), G}`.
+                        assert_eq!(mul_base_ct_add_affine(k, &AffinePoint::IDENTITY), expected);
+                        assert_eq!(
+                            mul_base_ct_add_affine(k, &expected),
+                            reference_mul_base(&(*k + *k))
+                        );
+                        assert_eq!(mul_base_ct_add_affine(k, &-expected), AffinePoint::IDENTITY);
+                        assert_eq!(
+                            mul_base_ct_add_affine(k, &AffinePoint::GENERATOR),
+                            reference_mul_base(&(*k + Scalar::ONE))
+                        );
+                    }
+                }
+
+                #[test]
+                fn decoders_agree_with_primeorder_decompression() {
+                    // Small `x` values cover both squares and non-squares of `x^3 + 7`.
+                    let mut on_curve = 0;
+                    for i in 0u64..64 {
+                        let x_fb = FieldElement::from_u64(i).to_bytes();
+                        let x_bytes: [u8; $field_len] = x_fb.into();
+                        for odd in [0u8, 1] {
+                            let expected =
+                                AffinePoint::decompress(&x_fb, Choice::from(odd)).into_option();
+                            let mut sec1 = [0u8; $compressed_len];
+                            sec1[0] = 0x02 + odd;
+                            sec1[1..].copy_from_slice(&x_bytes);
+                            assert_eq!(decode_compressed(&sec1).into_option(), expected);
+                            if odd == 0 {
+                                assert_eq!(decode_xonly(&x_bytes).into_option(), expected);
+                            }
+                            on_curve += usize::from(expected.is_some());
+                        }
+                    }
+                    assert!(on_curve > 0 && on_curve < 128);
+
+                    // Non-canonical `x >= p` and unknown tags are rejected.
+                    let p_bytes: [u8; $field_len] = (-FieldElement::ONE).to_bytes().into();
+                    let mut x_ge_p = p_bytes;
+                    x_ge_p[$field_len - 1] += 1; // p
+                    assert!(bool::from(decode_xonly(&x_ge_p).is_none()));
+                    let g_x: [u8; $field_len] = AffinePoint::GENERATOR.x().into();
+                    for tag in [0x00u8, 0x01, 0x04, 0x05, 0x06, 0x07, 0xff] {
+                        let mut sec1 = [0u8; $compressed_len];
+                        sec1[0] = tag;
+                        sec1[1..].copy_from_slice(&g_x);
+                        assert!(bool::from(decode_compressed(&sec1).is_none()));
+                    }
+                }
+
+                /// Another Jacobian representative of the same point: `(X f^2 : Y f^3 : f)`.
+                fn jac(p: &AffinePoint, f: &FieldElement) -> VartimeJac {
+                    if bool::from(p.is_identity()) {
+                        return VartimeJac::INFINITY;
+                    }
+                    let f2 = f.square();
+                    VartimeJac {
+                        x: coord_fe(&p.x()) * f2,
+                        y: coord_fe(&p.y()) * f2 * *f,
+                        z: *f,
+                        infinity: false,
+                    }
+                }
+
+                fn jac_affine(p: &VartimeJac) -> AffinePoint {
+                    p.to_projective().to_affine()
+                }
+
+                /// The variable-time Jacobian formulas branch explicitly on the inputs the plain
+                /// formulas cannot handle (`P == Q`, `P == -Q`, an identity operand). They are
+                /// checked here with operands whose `Z` is not one, which is the state of a
+                /// Strauss accumulator when it meets a table entry.
+                #[test]
+                fn vartime_jacobian_formulas_handle_every_special_case() {
+                    let g = AffinePoint::GENERATOR;
+                    let two_g = Double::double(&ProjectivePoint::GENERATOR).to_affine();
+                    let id = AffinePoint::IDENTITY;
+                    let points = [g, -g, two_g, -two_g, id];
+                    let one = FieldElement::ONE;
+                    let f1 = FieldElement::from_u64(0x1234_5678_9abc_def1);
+                    let f2 = -FieldElement::from_u64(3);
+                    let scales = [(one, one), (f1, one), (one, f2), (f1, f2), (f2, f1), (f1, f1)];
+
+                    for p in &points {
+                        let pp = ProjectivePoint::from(*p);
+                        for f in [one, f1, f2] {
+                            assert_eq!(jac_affine(&jac(p, &f)), *p);
+                            assert_eq!(
+                                jac_affine(&jac(p, &f).double()),
+                                Double::double(&pp).to_affine()
+                            );
+                        }
+                        for q in &points {
+                            let expected = (pp + ProjectivePoint::from(*q)).to_affine();
+                            for (fp, fq) in &scales {
+                                let jp = jac(p, fp);
+                                assert_eq!(jac_affine(&jp.add_jac(&jac(q, fq))), expected);
+                                if !bool::from(q.is_identity()) {
+                                    let (qx, qy) = (coord_fe(&q.x()), coord_fe(&q.y()));
+                                    assert_eq!(jac_affine(&jp.add_affine(&qx, &qy)), expected);
+                                }
+                            }
+                        }
+                    }
+                }
+
+                /// `2 * P + b * G` with `P = (d / 2) * G` and `b = +/-d`: after its one doubling
+                /// the accumulator `2 * P` is the very table entry `d * G` that the generator
+                /// stream adds next (or its negative), and its `Z` is no longer one.
+                #[test]
+                fn lincomb_accumulator_meets_table_entry() {
+                    let two = Scalar::from(2u64);
+                    let half = two.invert().expect("2 is invertible modulo the group order");
+                    for d in [1u64, 3, 5, 7, 9, 11, 13, 15] {
+                        let d = Scalar::from(d);
+                        let p = reference_mul_base(&(d * half));
+                        for b in [d, -d] {
+                            let expected = reference_mul_base(&(d + b));
+                            assert_eq!(double_mul_affine_vartime(&two, &p, &b).to_affine(), expected);
+                            assert_eq!(
+                                double_mul_vartime(&two, &ProjectivePoint::from(p), &b).to_affine(),
+                                expected
+                            );
+                            #[cfg(feature = "schnorr")]
+                            {
+                                let g = AffinePoint::GENERATOR;
+                                assert_eq!(
+                                    jac_affine(&lincomb_multi_affine_vartime_jac(&[(two, p), (b, g)])),
+                                    expected
+                                );
+                                assert_eq!(
+                                    jac_affine(&lincomb_two_affine_vartime_jac(&two, &p, &b, &g)),
+                                    expected
+                                );
+                                // The verification equation `R = (-e) * P + s * G` with these
+                                // inputs: accepted exactly when `R` is finite with even `y`.
+                                let accepts = !bool::from(expected.is_identity())
+                                    && !bool::from(expected.y_is_odd());
+                                assert_eq!(
+                                    verify_schnorr_lincomb_vartime(
+                                        &two,
+                                        &p,
+                                        &b,
+                                        &coord_fe(&expected.x())
+                                    ),
+                                    accepts
+                                );
+                            }
+                        }
+                    }
+                }
+
+                proptest! {
+                    #![proptest_config(ProptestConfig::with_cases(48))]
+
+                    #[test]
+                    fn formulas_match_primeorder(
+                        a in any::<[u8; $field_len]>(),
+                        b in any::<[u8; $field_len]>(),
+                        f in any::<[u8; $field_len]>(),
+                    ) {
+                        let p = reference_mul_base(&scalar(&a));
+                        let q = reference_mul_base(&scalar(&b));
+                        let mut f1 = FieldElement::reduce_bytes(&f);
+                        f1.conditional_assign(&FieldElement::ONE, f1.is_zero());
+                        let f2 = f1.square() + FieldElement::ONE;
+                        let f2 = FieldElement::conditional_select(&f2, &FieldElement::ONE, f2.is_zero());
+                        check_formulas(&p, &q, &f1, &f2);
+                        check_formulas(&p, &p, &f1, &f2);
+                        check_formulas(&p, &-p, &f2, &f1);
+                        check_formulas(&AffinePoint::IDENTITY, &q, &f1, &f2);
+                    }
+
+                    #[test]
+                    fn fixed_base_matches_primeorder(
+                        k in any::<[u8; $field_len]>(),
+                        t in any::<[u8; $field_len]>(),
+                    ) {
+                        let k = scalar(&k);
+                        let expected = reference_mul_base(&k);
+                        prop_assert_eq!(mul_base_ct_affine(&k), expected);
+                        prop_assert_eq!(mul_base_ct(&k).to_affine(), expected);
+                        prop_assert_eq!(mul_base_vartime(&k).to_affine(), expected);
+
+                        let p = reference_mul_base(&scalar(&t));
+                        prop_assert_eq!(
+                            mul_base_ct_add_affine(&k, &p),
+                            (ProjectivePoint::from(expected) + ProjectivePoint::from(p)).to_affine()
+                        );
+                    }
+
+                    #[test]
+                    fn variable_base_entry_points_agree(
+                        k in any::<[u8; $field_len]>(),
+                        t in any::<[u8; $field_len]>(),
+                    ) {
+                        let k = scalar(&k);
+                        let p = reference_mul_base(&scalar(&t));
+                        let expected = (ProjectivePoint::from(p) * k).to_affine();
+                        prop_assert_eq!(mul_ct_affine(&p, &k).to_affine(), expected);
+                        prop_assert_eq!(mul_ct(&ProjectivePoint::from(p), &k).to_affine(), expected);
+                        prop_assert_eq!(
+                            mul_ct_affine(&AffinePoint::IDENTITY, &k).to_affine(),
+                            AffinePoint::IDENTITY
+                        );
+                    }
+
+                    #[test]
+                    fn exact_fallback_matches_fast_lincomb(
+                        a in any::<[u8; $field_len]>(),
+                        b in any::<[u8; $field_len]>(),
+                        s in any::<[u8; $field_len]>(),
+                        t in any::<[u8; $field_len]>(),
+                    ) {
+                        let (a, b) = (scalar(&a), scalar(&b));
+                        let p = reference_mul_base(&scalar(&s));
+                        let q = reference_mul_base(&scalar(&t));
+                        let expected = (ProjectivePoint::from(p) * a + ProjectivePoint::from(q) * b)
+                            .to_affine();
+                        #[cfg(feature = "schnorr")]
+                        prop_assert_eq!(
+                            lincomb_two_affine_vartime_jac(&a, &p, &b, &q).to_projective().to_affine(),
+                            expected
+                        );
+                        prop_assert_eq!(
+                            lincomb_complete(&[(a, p), (b, q)]).to_projective().to_affine(),
+                            expected
+                        );
+                    }
+
+                    /// Shared-doubling Strauss passes against `primeorder`, across pass
+                    /// boundaries and with repeated, negated, zero and identity terms.
+                    #[cfg(feature = "schnorr")]
+                    #[test]
+                    fn multi_term_strauss_matches_primeorder(
+                        seeds in proptest::collection::vec(
+                            (any::<[u8; $field_len]>(), any::<[u8; $field_len]>(), 0u8..8),
+                            0..(2 * STRAUSS_POINTS + 3),
+                        ),
+                    ) {
+                        let mut terms = std::vec::Vec::new();
+                        for (k, t, kind) in &seeds {
+                            let k = scalar(k);
+                            let p = reference_mul_base(&scalar(t));
+                            match kind {
+                                // `k * P - k * P`, a repeated term, and degenerate terms.
+                                0 => {
+                                    terms.push((k, p));
+                                    terms.push((-k, p));
+                                }
+                                1 => {
+                                    terms.push((k, p));
+                                    terms.push((k, p));
+                                }
+                                2 => terms.push((Scalar::ZERO, p)),
+                                3 => terms.push((k, AffinePoint::IDENTITY)),
+                                4 => terms.push((k, -p)),
+                                _ => terms.push((k, p)),
+                            }
+                        }
+                        let mut expected = ProjectivePoint::IDENTITY;
+                        for (k, p) in &terms {
+                            expected += ProjectivePoint::from(*p) * *k;
+                        }
+                        prop_assert_eq!(
+                            lincomb_multi_affine_vartime_jac(&terms).to_projective().to_affine(),
+                            expected.to_affine()
+                        );
+                        prop_assert_eq!(
+                            lincomb_complete(&terms).to_projective().to_affine(),
+                            expected.to_affine()
+                        );
+                    }
+                }
             }
         }
 
         pub use ops_impl::{
             GlvBackend, decode_compressed, decode_xonly, double_mul_affine_vartime,
-            double_mul_vartime, encode_compressed, encode_xonly, mul_base_ct, mul_ct,
+            double_mul_vartime, encode_compressed, encode_xonly, mul_base_ct, mul_base_ct_affine,
+            mul_ct, mul_ct_affine,
         };
+        #[allow(unused_imports)]
+        pub(crate) use ops_impl::coord_fe;
+        #[cfg(feature = "musig2")]
+        pub(crate) use ops_impl::lincomb_two_affine_vartime_jac;
         #[cfg(feature = "schnorr")]
         pub(crate) use ops_impl::{
-            VartimeJac, lincomb_two_affine_vartime_jac, mul_base_vartime_jac,
-            verify_schnorr_lincomb_vartime,
+            STRAUSS_POINTS, VartimeJac, lincomb_multi_affine_vartime_jac, mul_base_ct_add_affine,
+            mul_base_vartime_jac, verify_schnorr_lincomb_vartime,
         };
     };
 }

@@ -151,8 +151,9 @@ pub fn is_on_curve(x: &FieldElement, y: &FieldElement) -> Choice {
 #[must_use]
 pub fn endomorphism_affine(pt: &AffinePoint) -> AffinePoint {
     let is_id = pt.is_identity();
-    let x = FieldElement::from_bytes(&pt.x()).unwrap_or(FieldElement::ZERO);
-    let beta_x_bytes = (x * BETA).to_bytes();
+    let beta_x_bytes = (coord_fe(&pt.x()) * BETA).to_bytes();
+    // `(beta * x, y)` is on the curve whenever `(x, y)` is (`beta^3 == 1`), so the validating
+    // constructor only yields `None` for the identity input `(0, 0)`, which maps to itself.
     let mapped =
         AffinePoint::from_coordinates(&beta_x_bytes, &pt.y()).unwrap_or(AffinePoint::IDENTITY);
     AffinePoint::conditional_select(&mapped, &AffinePoint::IDENTITY, is_id)

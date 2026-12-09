@@ -30,7 +30,7 @@ macro_rules! impl_ellswift {
     ) => {
         use super::{
             AffinePoint, EQUATION_B, FieldBytes, FieldElement, MINUS_3_SQRT, NonZeroScalar,
-            ProjectivePoint, mul_base_ct, mul_ct,
+            coord_fe, mul_base_ct_affine, mul_ct_affine,
         };
         use elliptic_curve::{
             point::AffineCoordinates,
@@ -223,7 +223,17 @@ macro_rules! impl_ellswift {
 
             /// Decode `(u || t)` in **constant time** to the unique curve [`AffinePoint`] `(x, y)`
             /// with **even** `y` (`XSwiftEC(u mod p, t mod p)`).
+            ///
+            /// # Panics
+            /// Never for a correct field implementation. `XSwiftEC` is complete: the product
+            /// `g(x_1) * g(x_2) * g(x_3)` of the three candidates is a non-zero square, so an odd
+            /// number of them (at least one) lies on the curve. This is the one `expect` in the
+            /// crate: the alternatives would be to hand a key-agreement caller a substitute
+            /// point, which fails open, or to make every infallible decoding API fallible for a
+            /// case that cannot occur. Decoding is compared against an independent `num-bigint`
+            /// oracle (including the degenerate `u`, `t` inputs) in `tests/suite/protocols.rs`.
             #[must_use]
+            #[allow(clippy::expect_used)]
             pub fn decode_point(&self) -> AffinePoint {
                 let mut u_bytes = [0u8; $field_len];
                 let mut t_bytes = [0u8; $field_len];
@@ -301,10 +311,9 @@ macro_rules! impl_ellswift {
                 secret: &NonZeroScalar,
                 aux_rand: &[u8; $field_len],
             ) -> Self {
-                let pt = mul_base_ct(secret).to_affine();
-                let x = FieldElement::from_bytes(&pt.x())
-                    .into_option()
-                    .expect("NonZeroScalar * G is finite");
+                // `secret != 0`, so `pt` is finite and `coord_fe` returns its exact `x`.
+                let pt = mul_base_ct_affine(secret);
+                let x = coord_fe(&pt.x());
 
                 let mut sk_bytes = secret.to_bytes();
                 let mut h = tagged_hash(CREATE_TAG_DRAFT.as_bytes());
@@ -374,9 +383,14 @@ macro_rules! impl_ellswift {
         #[must_use]
         pub fn ecdh_xonly_raw(theirs: &EllSwiftPubKey, secret: &NonZeroScalar) -> [u8; $field_len] {
             let peer_pt = theirs.decode_point();
-            let shared = mul_ct(&ProjectivePoint::from(peer_pt), secret).to_affine();
+            let mut shared_proj = mul_ct_affine(&peer_pt, secret);
+            let mut shared = shared_proj.to_affine();
+            shared_proj.zeroize();
+            let mut x_fb = shared.x();
+            shared.zeroize();
             let mut out = [0u8; $field_len];
-            out.copy_from_slice(shared.x().as_slice());
+            out.copy_from_slice(x_fb.as_slice());
+            x_fb.zeroize();
             out
         }
 
@@ -403,9 +417,10 @@ macro_rules! impl_ellswift {
             h.update(second);
             h.update(&shared_x);
             shared_x.zeroize();
-            let digest = h.finalize();
+            let mut digest = h.finalize();
             let mut out = [0u8; $field_len];
             out.copy_from_slice(&digest);
+            digest.zeroize();
             out
         }
 

@@ -372,6 +372,14 @@ macro_rules! verify_curve_vectors {
     }};
 }
 
+// The two helpers below are only used by the protocol vectors, which need every protocol
+// feature; gating them the same way keeps a build with fewer features free of warnings.
+#[cfg(all(
+    feature = "schnorr",
+    feature = "ecdh",
+    feature = "ellswift",
+    feature = "musig2"
+))]
 fn decode_hex_vec(s: &str) -> Vec<u8> {
     assert_eq!(s.len() % 2, 0, "odd-length hex string");
     let mut out = Vec::with_capacity(s.len() / 2);
@@ -381,6 +389,12 @@ fn decode_hex_vec(s: &str) -> Vec<u8> {
     out
 }
 
+#[cfg(all(
+    feature = "schnorr",
+    feature = "ecdh",
+    feature = "ellswift",
+    feature = "musig2"
+))]
 fn get_str_array<'a>(line: &'a str, key: &str) -> Vec<&'a str> {
     let pat = format!("\"{key}\": [");
     let idx = line

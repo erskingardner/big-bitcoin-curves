@@ -1,0 +1,84 @@
+name: Soak
+
+# Longer runs of the checks that only pay off with time: coverage-guided fuzzing and the
+# timing measurement at a larger sample size. `ci.yml` runs short versions on every pull
+# request; this runs weekly and on demand, and does not gate merges.
+
+on:
+  workflow_dispatch:
+    inputs:
+      fuzz_seconds:
+        description: Seconds of fuzzing per target
+        default: "1800"
+      dudect_scale:
+        description: Sample-size multiplier for the timing check
+        default: "25"
+  schedule:
+    - cron: "17 3 * * 1"
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  fuzz:
+    name: Fuzz (${{ inputs.fuzz_seconds || '1800' }} s per target)
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: fuzz
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-fuzz
+      # The corpus grows from run to run: each run restores the newest one and saves its own.
+      - uses: actions/cache@v4
+        with:
+          path: fuzz/corpus
+          key: fuzz-corpus-${{ github.run_id }}
+          restore-keys: fuzz-corpus-
+      # Inputs reach the shell through the environment, never by interpolation into the script.
+      - name: Run every fuzz target
+        env:
+          FUZZ_SECONDS: ${{ inputs.fuzz_seconds || '1800' }}
+        run: ./scripts/fuzz-smoke.sh "$FUZZ_SECONDS"
+      - name: Upload crash artifacts
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-artifacts
+          path: fuzz/artifacts
+          if-no-files-found: ignore
+
+  timing:
+    name: Timing (${{ matrix.os }}, ${{ matrix.backend }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+        backend: [default, bigint, fiat]
+    env:
+      RUSTFLAGS: ${{ matrix.backend != 'default' && format('--cfg finneycurves_backend="{0}"', matrix.backend) || '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+      - uses: Swatinem/rust-cache@v2
+        with:
+          key: ${{ matrix.backend }}
+      - name: Empirical timing check (dudect) at a large sample size
+        env:
+          DUDECT_SCALE: ${{ inputs.dudect_scale || '25' }}
+        run: >
+          cargo run --locked --release --example ct_dudect --
+          --enable-dit --scale "$DUDECT_SCALE" --strict --retries 2

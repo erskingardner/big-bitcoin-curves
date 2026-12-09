@@ -2,9 +2,20 @@
 # Regenerate (or check with --check) all committed fiat-crypto Rust modules.
 #
 # Provenance: mit-plv/fiat-crypto v0.1.6 (commit 9d0682462646bf645cba7409fa45794dee0418aa).
-# Backend: word-by-word-montgomery (64-bit limb width) for all four prime moduli
-# (Finney-384 F_p and F_n; Finney-512 F_p and F_n), compatible with
-# `primefield::fiat_monty_field_arithmetic!`.
+#
+# Two families of modules are synthesized:
+#
+# 1. word-by-word-montgomery (64-bit limb width) for all four prime moduli
+#    (Finney-384 F_p and F_n; Finney-512 F_p and F_n), compatible with
+#    `primefield::fiat_monty_field_arithmetic!`. Used by `finneycurves_backend="fiat"`.
+#
+# 2. Special-form (`p = 2^k - c`) base-field arithmetic in an unsaturated radix, used by
+#    `finneycurves_backend="solinas"` (the default on 64-bit targets):
+#      - `dettman-multiplication`: `mul` and `square` (the algorithm of libsecp256k1's
+#        5x52 field, here 7x55 limbs for Finney-384 and 9x57 limbs for Finney-512);
+#      - `unsaturated-solinas`: `carry`, `add`, `sub`, `opp`, `to_bytes`, `from_bytes`
+#        over the same limb weights.
+#    These are emitted with `--inline` so the small helpers can be inlined across modules.
 #
 # Set FIAT_CRYPTO=/path/to/fiat_crypto to override binary discovery; otherwise
 # this script caches and SHA-256-verifies the official v0.1.6 release binary.
@@ -126,6 +137,28 @@ N512_HEX="0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffedd27
     ./fiat_crypto word-by-word-montgomery --lang Rust \
         finney512_sc 64 "$N512_HEX" \
         > out/fn512_64.rs
+
+    echo "Synthesizing Finney-384 base field (dettman-multiplication, 7 limbs: 6x55 + 54 bits)..." >&2
+    ./fiat_crypto dettman-multiplication --lang Rust --inline \
+        finney384_dett 64 7 54 2 '2^384 - 225114369' \
+        > out/fp384_dettman.rs
+
+    echo "Synthesizing Finney-384 base field (unsaturated-solinas helpers, 7 limbs)..." >&2
+    ./fiat_crypto unsaturated-solinas --lang Rust --inline \
+        finney384_sol 64 7 '2^384 - 225114369' \
+        carry add sub opp to_bytes from_bytes \
+        > out/fp384_solinas.rs
+
+    echo "Synthesizing Finney-512 base field (dettman-multiplication, 9 limbs: 8x57 + 56 bits)..." >&2
+    ./fiat_crypto dettman-multiplication --lang Rust --inline \
+        finney512_dett 64 9 56 2 '2^512 - 314258493' \
+        > out/fp512_dettman.rs
+
+    echo "Synthesizing Finney-512 base field (unsaturated-solinas helpers, 9 limbs)..." >&2
+    ./fiat_crypto unsaturated-solinas --lang Rust --inline \
+        finney512_sol 64 9 '2^512 - 314258493' \
+        carry add sub opp to_bytes from_bytes \
+        > out/fp512_solinas.rs
 )
 
 FILES=(
@@ -133,6 +166,10 @@ FILES=(
     "fn384_64.rs"
     "fp512_64.rs"
     "fn512_64.rs"
+    "fp384_dettman.rs"
+    "fp384_solinas.rs"
+    "fp512_dettman.rs"
+    "fp512_solinas.rs"
 )
 
 if [[ "$MODE" == "check" ]]; then
@@ -149,7 +186,7 @@ if [[ "$MODE" == "check" ]]; then
         fi
     done
     if [[ "$status" -eq 0 ]]; then
-        echo "OK: all 4 committed fiat-crypto files match fresh synthesis." >&2
+        echo "OK: all ${#FILES[@]} committed fiat-crypto files match fresh synthesis." >&2
     fi
     exit "$status"
 else
@@ -157,5 +194,5 @@ else
     for f in "${FILES[@]}"; do
         cp "${WORK_DIR}/out/${f}" "${REPO_ROOT}/src/fiat/${f}"
     done
-    echo "Wrote 4 synthesized files under src/fiat/." >&2
+    echo "Wrote ${#FILES[@]} synthesized files under src/fiat/." >&2
 fi
