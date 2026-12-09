@@ -22,13 +22,14 @@ macro_rules! impl_curve_ops {
                 endomorphism_projective, glv::decompose_scalar, $curve, $uint,
             };
             use elliptic_curve::{
+                ff::PrimeField,
                 ops::Double,
                 point::AffineCoordinates,
                 scalar::IsHigh,
                 subtle::{Choice, ConditionallySelectable, ConstantTimeEq, CtOption},
             };
             use zeroize::Zeroize;
-            use primeorder::{LookupTable, MulBackend, Radix16Decomposition, Radix16Digits};
+            use primeorder::{LookupTable, MulBackend};
 
             /// Number of 8-nibble-spaced (32-bit) radix-16 windows in the compile-time
             /// basepoint table: `($field_len / 4) + 1`, i.e. 13 windows (104 affine points)
@@ -630,6 +631,35 @@ macro_rules! impl_curve_ops {
                 *acc = acc.add_affine(&x, &y);
             }
 
+            /// Number of signed radix-16 digits of a scalar: two per byte and one carry digit.
+            const RADIX16_DIGITS: usize = 2 * $field_len + 1;
+
+            /// Signed radix-16 recoding of `k`, least significant digit first: `d_i` in
+            /// `[-8, 8]` with `k = sum(d_i * 16^i)`.
+            ///
+            /// This is the recoding of `primeorder::Radix16Decomposition`, written into a plain
+            /// array so that the constant-time callers can wipe it: the digits are the scalar.
+            /// (libsecp256k1's `ecmult_gen` clears its recoded scalar for the same reason.) The
+            /// loops have public bounds and no data-dependent branch or index.
+            #[allow(clippy::cast_possible_wrap)]
+            fn radix16_digits(k: &Scalar) -> [i8; RADIX16_DIGITS] {
+                let mut repr = k.to_repr();
+                let mut digits = [0i8; RADIX16_DIGITS];
+                for (i, byte) in repr.iter().rev().enumerate() {
+                    digits[2 * i] = (byte & 0xf) as i8;
+                    digits[2 * i + 1] = (byte >> 4) as i8;
+                }
+                repr.zeroize();
+
+                // Re-centre every digit from `[0, 16)` to `[-8, 8)`, carrying into the next.
+                for i in 0..RADIX16_DIGITS - 1 {
+                    let carry = (digits[i] + 8) >> 4;
+                    digits[i] -= carry << 4;
+                    digits[i + 1] += carry;
+                }
+                digits
+            }
+
             /// Constant-time fixed-base scalar multiplication `k * G` in the crate-local
             /// projective representation (shared core of [`mul_base_ct`] and friends).
             ///
@@ -642,7 +672,7 @@ macro_rules! impl_curve_ops {
             /// - Table entries are added from their coordinates without re-validation; the
             ///   result is validated once when it is normalized.
             fn mul_base_ct_proj(k: &Scalar) -> CtProj {
-                let digits = Radix16Decomposition::<Radix16Digits<$curve>>::new(k);
+                let mut digits = radix16_digits(k);
                 let mut acc = [CtProj::IDENTITY; 8];
 
                 let (mut x, mut y, skip) =
@@ -666,7 +696,9 @@ macro_rules! impl_curve_ops {
                     sum = sum.add(&acc[r]);
                 }
 
-                // The partial sums and the last selected entry depend on the scalar.
+                // The digits are the scalar; the partial sums and the last selected entry
+                // depend on it.
+                digits.zeroize();
                 acc.iter_mut().for_each(Zeroize::zeroize);
                 x.zeroize();
                 y.zeroize();
@@ -722,7 +754,7 @@ macro_rules! impl_curve_ops {
             /// Variable-time fixed-base scalar multiplication `k * G` returning [`VartimeJac`].
             #[must_use]
             pub(crate) fn mul_base_vartime_jac(k: &Scalar) -> VartimeJac {
-                let digits = Radix16Decomposition::<Radix16Digits<$curve>>::new(k);
+                let digits = radix16_digits(k);
                 let mut acc = [VartimeJac::INFINITY; 8];
                 add_window_digit_vartime(
                     &mut acc[0],
@@ -804,12 +836,12 @@ macro_rules! impl_curve_ops {
                 p_phi: &ProjectivePoint,
                 k: &Scalar,
             ) -> ProjectivePoint {
-                let (r1, r2) = decompose_scalar(k);
+                let (mut r1, mut r2) = decompose_scalar(k);
                 let r1_neg = r1.is_high();
                 let r2_neg = r2.is_high();
 
-                let r1_abs = Scalar::conditional_select(&r1, &-r1, r1_neg);
-                let r2_abs = Scalar::conditional_select(&r2, &-r2, r2_neg);
+                let mut r1_abs = Scalar::conditional_select(&r1, &-r1, r1_neg);
+                let mut r2_abs = Scalar::conditional_select(&r2, &-r2, r2_neg);
 
                 let p1 = ProjectivePoint::conditional_select(point, &-(*point), r1_neg);
                 let p2 = ProjectivePoint::conditional_select(p_phi, &-(*p_phi), r2_neg);
@@ -817,8 +849,15 @@ macro_rules! impl_curve_ops {
                 let table1 = LookupTable::new(p1);
                 let table2 = LookupTable::new(p2);
 
-                let digits1 = Radix16Decomposition::<Radix16Digits<$curve>>::new(&r1_abs);
-                let digits2 = Radix16Decomposition::<Radix16Digits<$curve>>::new(&r2_abs);
+                let mut digits1 = radix16_digits(&r1_abs);
+                let mut digits2 = radix16_digits(&r2_abs);
+                // The two halves and their digits determine `k`. (`p1`, `p2` and the tables are
+                // multiples of the public point whose sign carries one bit of each half;
+                // `primeorder::LookupTable` cannot be wiped.)
+                r1.zeroize();
+                r2.zeroize();
+                r1_abs.zeroize();
+                r2_abs.zeroize();
 
                 let mut acc =
                     table1.select(digits1[$half_nibbles]) + table2.select(digits2[$half_nibbles]);
@@ -829,6 +868,8 @@ macro_rules! impl_curve_ops {
                     acc += table1.select(digits1[i]);
                     acc += table2.select(digits2[i]);
                 }
+                digits1.zeroize();
+                digits2.zeroize();
                 acc
             }
 

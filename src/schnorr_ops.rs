@@ -39,7 +39,7 @@ macro_rules! impl_schnorr {
             point::AffineCoordinates,
             rand_core::TryCryptoRng,
             subtle::{Choice, ConditionallySelectable, ConstantTimeEq, CtOption},
-            zeroize::{Zeroize, ZeroizeOnDrop},
+            zeroize::{Zeroize, ZeroizeOnDrop, Zeroizing},
         };
         use sha2::Digest;
 
@@ -410,11 +410,9 @@ macro_rules! impl_schnorr {
             /// # Errors
             /// Returns [`Error`] if `bytes` encodes `0` or `>= n`.
             pub fn from_bytes(bytes: &[u8; $field_len]) -> Result<Self> {
-                let fb: FieldBytes = (*bytes).into();
-                let raw = NonZeroScalar::from_repr(fb)
-                    .into_option()
-                    .ok_or_else(Error::new)?;
-                Ok(Self::from(raw))
+                let fb = Zeroizing::new(FieldBytes::from(*bytes));
+                let raw = Zeroizing::new(NonZeroScalar::from_repr(*fb).into_option());
+                (*raw).map(Self::from).ok_or_else(Error::new)
             }
 
             /// Parse a secret key from a byte slice.
@@ -429,8 +427,9 @@ macro_rules! impl_schnorr {
             /// Serialize the original input secret key scalar `d` (`1 <= d < n`).
             #[must_use]
             pub fn to_bytes(&self) -> [u8; $field_len] {
+                let repr = Zeroizing::new(self.raw_secret.to_bytes());
                 let mut out = [0u8; $field_len];
-                out.copy_from_slice(self.raw_secret.to_bytes().as_slice());
+                out.copy_from_slice(repr.as_slice());
                 out
             }
 
@@ -607,19 +606,17 @@ macro_rules! impl_schnorr {
             /// # Errors
             /// Returns [`Error`] if `self.signing_scalar + tweak == 0 (mod n)`.
             pub fn tweak_add(&self, tweak: &Scalar) -> Result<Self> {
-                let sum = *self.signing_scalar + *tweak;
-                let nz = NonZeroScalar::new(sum)
-                    .into_option()
-                    .ok_or_else(Error::new)?;
-                Ok(Self::from(nz))
+                let sum = Zeroizing::new(*self.signing_scalar + *tweak);
+                let tweaked = Zeroizing::new(NonZeroScalar::new(*sum).into_option());
+                (*tweaked).map(Self::from).ok_or_else(Error::new)
             }
         }
 
         impl From<NonZeroScalar> for SigningKey {
-            fn from(raw_secret: NonZeroScalar) -> Self {
+            fn from(mut raw_secret: NonZeroScalar) -> Self {
                 let pt = mul_base_ct_affine(&raw_secret);
                 let odd = pt.y_is_odd();
-                let signing_scalar =
+                let mut signing_scalar =
                     NonZeroScalar::conditional_select(&raw_secret, &-raw_secret, odd);
                 let even_pt = AffinePoint::conditional_select(&pt, &-pt, odd);
                 let mut x_bytes = [0u8; $field_len];
@@ -628,11 +625,16 @@ macro_rules! impl_schnorr {
                     point: even_pt,
                     x_bytes,
                 };
-                Self {
+                let key = Self {
                     raw_secret,
                     signing_scalar,
                     verifying_key,
-                }
+                };
+                // `key` holds its own copies and wipes them when dropped; these are the ones
+                // left in this frame.
+                raw_secret.zeroize();
+                signing_scalar.zeroize();
+                key
             }
         }
 

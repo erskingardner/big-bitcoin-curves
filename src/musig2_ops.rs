@@ -493,8 +493,10 @@ macro_rules! impl_musig2 {
             h.update(extra);
             h.update(&[index_byte]);
 
-            let digest: FieldBytes = h.finalize();
-            <Scalar as Reduce<FieldBytes>>::reduce(&digest)
+            let mut digest: FieldBytes = h.finalize();
+            let k = <Scalar as Reduce<FieldBytes>>::reduce(&digest);
+            digest.zeroize();
+            k
         }
 
         /// Generate a MuSig2 `(SecNonce, PubNonce)` pair from explicit `session_rand` and optional
@@ -530,26 +532,27 @@ macro_rules! impl_musig2 {
             if let Some(sk) = secret_key {
                 let mut h_aux = tagged_hash_new(AUX_TAG_DRAFT.as_bytes());
                 h_aux.update(session_rand);
-                let mask = h_aux.finalize();
+                let mut mask = h_aux.finalize();
                 for i in 0..$field_len {
                     rand_masked[i] = sk[i] ^ mask[i];
                 }
+                mask.zeroize();
             }
 
             let mut s1 = nonce_hash(&rand_masked, pk, aggpk, msg, extra, extra_len, 0);
             let mut s2 = nonce_hash(&rand_masked, pk, aggpk, msg, extra, extra_len, 1);
             rand_masked.zeroize();
 
-            let k1_opt = NonZeroScalar::new(s1).into_option();
-            let k2_opt = NonZeroScalar::new(s2).into_option();
+            let k1_opt = Zeroizing::new(NonZeroScalar::new(s1).into_option());
+            let k2_opt = Zeroizing::new(NonZeroScalar::new(s2).into_option());
             s1.zeroize();
             s2.zeroize();
-            let (Some(k1), Some(k2)) = (k1_opt, k2_opt) else {
+            let (Some(k1), Some(k2)) = (&*k1_opt, &*k2_opt) else {
                 return Err(MusigError::ZeroNonce);
             };
 
-            let r1 = mul_base_ct_affine(&k1);
-            let r2 = mul_base_ct_affine(&k2);
+            let r1 = mul_base_ct_affine(k1);
+            let r2 = mul_base_ct_affine(k2);
             let b1 = encode_compressed(&r1)
                 .into_option()
                 .ok_or(MusigError::ZeroNonce)?;
@@ -562,7 +565,11 @@ macro_rules! impl_musig2 {
             pub_bytes[$compressed_len..].copy_from_slice(&b2);
 
             Ok((
-                SecNonce { k1, k2, pk: *pk },
+                SecNonce {
+                    k1: *k1,
+                    k2: *k2,
+                    pk: *pk,
+                },
                 PubNonce {
                     bytes: pub_bytes,
                     r1,
@@ -906,10 +913,11 @@ macro_rules! impl_musig2 {
             if let Some(rand) = aux_rand {
                 let mut h_aux = tagged_hash_new(AUX_TAG_DRAFT.as_bytes());
                 h_aux.update(rand);
-                let mask = h_aux.finalize();
+                let mut mask = h_aux.finalize();
                 for i in 0..$field_len {
                     sk_masked[i] ^= mask[i];
                 }
+                mask.zeroize();
             }
 
             let aggpk_bytes = keyagg.xonly_pubkey().to_bytes();
