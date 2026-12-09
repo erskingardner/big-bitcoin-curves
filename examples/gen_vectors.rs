@@ -660,11 +660,6 @@ macro_rules! impl_protocol_vector_generator {
         curve_label: $curve_label:expr,
         sys_label: $sys_label:expr,
         hash_name: $hash_name:expr,
-        schnorr_status_header: $schnorr_status_hdr:expr,
-        schnorr_nil_aux_rule: $schnorr_nil_aux_rule:expr,
-        ellswift_tags_status_header: $ellswift_tags_status_hdr:expr,
-        musig2_final_sig_status_header: $musig2_final_status_hdr:expr,
-        musig2_tags_status_header: $musig2_tags_status_hdr:expr,
         tags_status_short: $tags_status_short:expr,
         emit_musig_pubnonces: $emit_musig_pn:expr,
         len: $len:expr,
@@ -692,12 +687,13 @@ macro_rules! impl_protocol_vector_generator {
             writeln!(j, "  \"hash_function\": \"{}\",", $hash_name).unwrap();
             writeln!(j, "  \"field_bytes\": {},", $len).unwrap();
 
-            // Explicit upstream-vs-draft registry right inside the JSON header for Go/C consumers!
+            // Read provenance/status and domain-separation tag constants directly from `$m`
+            // so the library's exported constants and committed JSON headers cannot drift apart.
             writeln!(j, "  \"domain_tags_and_status\": {{").unwrap();
             writeln!(
                 j,
                 "    \"schnorr_status\": \"{}\",",
-                $schnorr_status_hdr
+                $m::schnorr::SPEC_STATUS
             )
             .unwrap();
             writeln!(j, "    \"schnorr_aux_tag\": \"{}\",", $m::schnorr::AUX_TAG).unwrap();
@@ -711,7 +707,7 @@ macro_rules! impl_protocol_vector_generator {
             writeln!(
                 j,
                 "    \"schnorr_nil_aux_rule\": \"{}\",",
-                $schnorr_nil_aux_rule
+                $m::schnorr::NIL_AUX_RULE
             )
             .unwrap();
             writeln!(
@@ -721,14 +717,14 @@ macro_rules! impl_protocol_vector_generator {
             .unwrap();
             writeln!(
                 j,
-                "    \"ecdh_kdf_status\": \"{} ({}(encode_compressed(d * P)))\",",
-                $tags_status_short,
-                $hash_name
+                "    \"ecdh_kdf_status\": \"{}\",",
+                $m::ecdh::KDF_SPEC_STATUS
             )
             .unwrap();
             writeln!(
                 j,
-                "    \"ellswift_codec_status\": \"pure-algebraic-bip324 (tag-free; MINUS_3_SQRT = (-3)^((p+1)/4) mod p)\","
+                "    \"ellswift_codec_status\": \"{}\",",
+                $m::ellswift::CODEC_SPEC_STATUS
             )
             .unwrap();
             writeln!(
@@ -740,7 +736,7 @@ macro_rules! impl_protocol_vector_generator {
             writeln!(
                 j,
                 "    \"ellswift_hash_tags_status\": \"{}\",",
-                $ellswift_tags_status_hdr
+                $m::ellswift::HASH_TAGS_STATUS
             )
             .unwrap();
             writeln!(
@@ -752,55 +748,55 @@ macro_rules! impl_protocol_vector_generator {
             writeln!(
                 j,
                 "    \"ellswift_xdh_tag_draft\": \"{}\",",
-                $m::ellswift::XDH_TAG_DRAFT
+                $m::ellswift::XDH_TAG
             )
             .unwrap();
             writeln!(
                 j,
                 "    \"musig2_final_sig_status\": \"{}\",",
-                $musig2_final_status_hdr
+                $m::musig2::AGG_SIG_STATUS
             )
             .unwrap();
             writeln!(
                 j,
                 "    \"musig2_internal_tags_status\": \"{}\",",
-                $musig2_tags_status_hdr
+                $m::musig2::INTERNAL_TAGS_STATUS
             )
             .unwrap();
             writeln!(
                 j,
                 "    \"musig2_keyagg_list_tag_draft\": \"{}\",",
-                $m::musig2::KEYAGG_LIST_TAG_DRAFT
+                $m::musig2::KEYAGG_LIST_TAG
             )
             .unwrap();
             writeln!(
                 j,
                 "    \"musig2_keyagg_coeff_tag_draft\": \"{}\",",
-                $m::musig2::KEYAGG_COEFF_TAG_DRAFT
+                $m::musig2::KEYAGG_COEFF_TAG
             )
             .unwrap();
             writeln!(
                 j,
                 "    \"musig2_aux_tag_draft\": \"{}\",",
-                $m::musig2::AUX_TAG_DRAFT
+                $m::musig2::AUX_TAG
             )
             .unwrap();
             writeln!(
                 j,
                 "    \"musig2_nonce_tag_draft\": \"{}\",",
-                $m::musig2::NONCE_TAG_DRAFT
+                $m::musig2::NONCE_TAG
             )
             .unwrap();
             writeln!(
                 j,
                 "    \"musig2_det_nonce_tag_draft\": \"{}\",",
-                $m::musig2::DET_NONCE_TAG_DRAFT
+                $m::musig2::DET_NONCE_TAG
             )
             .unwrap();
             writeln!(
                 j,
                 "    \"musig2_noncecoef_tag_draft\": \"{}\"",
-                $m::musig2::NONCECOEF_TAG_DRAFT
+                $m::musig2::NONCECOEF_TAG
             )
             .unwrap();
             writeln!(j, "  }},").unwrap();
@@ -1363,11 +1359,6 @@ impl_protocol_vector_generator!(
     curve_label: "secp384k1",
     sys_label: "secp384k1",
     hash_name: "SHA-384",
-    schnorr_status_header: "upstream-verified (github.com/callebtc/secp384k1)",
-    schnorr_nil_aux_rule: "zero-masked (aux_rand = 0x00^48 when aux == None/NULL, matching secp384k1_nonce_function_bip340)",
-    ellswift_tags_status_header: "upstream-verified XDH tag (bip324_ellswift_xonly_ecdh_384 in callebtc/secp384k1); create PRNG implementation-defined per BIP-324",
-    musig2_final_sig_status_header: "upstream-verified (verifies under callebtc/secp384k1 secp384k1_schnorrsig_verify)",
-    musig2_tags_status_header: "upstream-verified (KeyAgg-384 / MuSig-384 tags in callebtc/secp384k1)",
     tags_status_short: "upstream-verified-c",
     emit_musig_pubnonces: true,
     len: 48,
@@ -1385,11 +1376,6 @@ impl_protocol_vector_generator!(
     curve_label: "secp512k1",
     sys_label: "secp512k1",
     hash_name: "SHA-512",
-    schnorr_status_header: "upstream-verified (github.com/callebtc/libsecp512k1)",
-    schnorr_nil_aux_rule: "zero-masked (aux_rand = 0x00^64 when aux == None/NULL, matching secp512k1_nonce_function_bip340)",
-    ellswift_tags_status_header: "upstream-verified XDH tag (bip324_ellswift_xonly_ecdh_512 in callebtc/libsecp512k1); create PRNG implementation-defined per BIP-324",
-    musig2_final_sig_status_header: "upstream-verified (verifies under callebtc/libsecp512k1 secp512k1_schnorrsig_verify)",
-    musig2_tags_status_header: "upstream-verified (KeyAgg-512 / MuSig-512 tags in callebtc/libsecp512k1)",
     tags_status_short: "upstream-verified-c",
     emit_musig_pubnonces: true,
     len: 64,
@@ -1408,11 +1394,6 @@ impl_protocol_vector_generator!(
     curve_label: "Finney-384",
     sys_label: "secp384k1",
     hash_name: "SHA-384",
-    schnorr_status_header: "upstream-verified (github.com/roasbeef/finneycurves)",
-    schnorr_nil_aux_rule: "zero-masked (aux_rand = 0x00^field_bytes, matching Go Sign(msg, nil))",
-    ellswift_tags_status_header: "draft-finneycurves-rs (must match on Go side for deterministic create & BIP-324 XDH)",
-    musig2_final_sig_status_header: "upstream-verified (reuses schnorr_challenge_tag; verifies under Go PublicKey.Verify)",
-    musig2_tags_status_header: "draft-finneycurves-rs (must match on Go side for KeyAgg, NonceGen, and Session)",
     tags_status_short: "draft-finneycurves-rs",
     emit_musig_pubnonces: false,
     len: 48,
@@ -1431,11 +1412,6 @@ impl_protocol_vector_generator!(
     curve_label: "Finney-512",
     sys_label: "secp512k1",
     hash_name: "SHA-512",
-    schnorr_status_header: "upstream-verified (github.com/roasbeef/finneycurves)",
-    schnorr_nil_aux_rule: "zero-masked (aux_rand = 0x00^field_bytes, matching Go Sign(msg, nil))",
-    ellswift_tags_status_header: "draft-finneycurves-rs (must match on Go side for deterministic create & BIP-324 XDH)",
-    musig2_final_sig_status_header: "upstream-verified (reuses schnorr_challenge_tag; verifies under Go PublicKey.Verify)",
-    musig2_tags_status_header: "draft-finneycurves-rs (must match on Go side for KeyAgg, NonceGen, and Session)",
     tags_status_short: "draft-finneycurves-rs",
     emit_musig_pubnonces: false,
     len: 64,

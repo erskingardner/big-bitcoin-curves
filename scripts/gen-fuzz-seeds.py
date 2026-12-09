@@ -34,6 +34,22 @@ CURVES = {
         "gx": 0x5C09747717FD1CCBC3ACA3C3EF3C6D6AB648BFE2744A58DC60683C883961072CB21BC16CCC727FA042AC65DDA7549F812720C1A3A5718F1918141759F7C58C5A,
         "gy": 0x83F6BB3A9C287FFE6BAB91DBFD2043C96840A8EE39079E51F6E56541520205FF365040DED04278BA63AD360A50DC7BE78B8C0A330BE59B0BCEAE671E6F3EBBBC,
     },
+    "finney384": {
+        "len": 48,
+        "p": 2**384 - 225114369,
+        "b": 7,
+        "n": 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFE267AD6B9071C17330362EA374CBD1D5136432C91592E0C71,
+        "gx": 1,
+        "gy": 0x74CA6FBA6612E219B7E2E1100CA93B9CA808C90A692DF81D671C842FCEEAED9422614BEE9AECE32569BD9F8E6EEF0065,
+    },
+    "finney512": {
+        "len": 64,
+        "p": 2**512 - 314258493,
+        "b": 7,
+        "n": 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEDD2794CDFCF7475FFFE2F922D0C8587E7602D68AA9A8C11986D52C874FA9B077,
+        "gx": 2,
+        "gy": 0x53BC462C8AF1C5D62098452AC975A06C798D8C3DD42A932A2D374C5AAD56C4B98FA5D711260D7E512638B64251CF3B6FCA419413C12543CBDCC79B77896B4DE2,
+    },
 }
 
 
@@ -93,6 +109,7 @@ def decode_seeds() -> dict[str, bytes]:
 
 def diff_arith_seeds() -> dict[str, bytes]:
     c3, c5 = CURVES["384"], CURVES["512"]
+    f3, f5 = CURVES["finney384"], CURVES["finney512"]
 
     def pack(a3: int, b3: int, a5: int, b5: int) -> bytes:
         return be(a3, 48) + be(b3, 48) + be(a5, 64) + be(b5, 64)
@@ -106,6 +123,10 @@ def diff_arith_seeds() -> dict[str, bytes]:
         "p_and_p_plus_1": pack(c3["p"], c3["p"] + 1, c5["p"], c5["p"] + 1),
         "n_minus_1_and_n": pack(c3["n"] - 1, c3["n"], c5["n"] - 1, c5["n"]),
         "half_n": pack(c3["n"] // 2, c3["n"] // 2 + 1, c5["n"] // 2, c5["n"] // 2 + 1),
+        "finney_p_minus_1_and_2": pack(f3["p"] - 1, 2, f5["p"] - 1, 2),
+        "finney_p_and_p_plus_1": pack(f3["p"], f3["p"] + 1, f5["p"], f5["p"] + 1),
+        "finney_n_minus_1_and_n": pack(f3["n"] - 1, f3["n"], f5["n"] - 1, f5["n"]),
+        "finney_half_n": pack(f3["n"] // 2, f3["n"] // 2 + 1, f5["n"] // 2, f5["n"] // 2 + 1),
         "glv_half_width": pack(2**192 - 1, 2**192, 2**256 - 1, 2**256),
         "limb_boundaries": pack(
             2**64 - 1, (2**384 - 1) ^ (2**64 - 1), 2**64 - 1, (2**512 - 1) ^ (2**64 - 1)

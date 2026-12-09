@@ -5,16 +5,16 @@
 //!
 //! # Interoperability & Specification Status
 //!
-//! - **Final aggregate signature (`partial_sig_agg` -> [`super::schnorr::Signature`]):**
-//!   **Upstream-verified wire format!** Because the challenge hash reuses upstream's exact
-//!   [`super::schnorr::CHALLENGE_TAG`] (`"secp384k1/challenge"` or `"secp512k1/challenge"`),
-//!   every MuSig2 aggregate signature verifies directly under `github.com/roasbeef/finneycurves`
-//!   `PublicKey.Verify(msg, &sig)` with zero verifier modifications.
-//! - **MuSig2-internal domain-separation tags (`KEYAGG_*_TAG_DRAFT`, `AUX_TAG_DRAFT`,
-//!   `NONCE_TAG_DRAFT`, `DET_NONCE_TAG_DRAFT`, `NONCECOEF_TAG_DRAFT`):**
-//!   **Draft (`finneycurves-rs`)** — upstream `roasbeef/finneycurves` does not implement MuSig2
-//!   yet; a Go implementation must use these exact tag strings (and BIP-327 byte framing scaled to
-//!   `48`/`49` or `64`/`65` bytes) to interoperate on key aggregation, nonces, and partial sigs.
+//! - **Final aggregate signature (`partial_sig_agg` -> `schnorr::Signature`):**
+//!   **Upstream-verified wire format** — reuses each curve's `schnorr::CHALLENGE_TAG`, so every
+//!   MuSig2 aggregate signature verifies directly under the corresponding upstream Schnorr verifier
+//!   (`callebtc/secp384k1`, `callebtc/libsecp512k1`, or `roasbeef/finneycurves`; see `AGG_SIG_STATUS`).
+//! - **MuSig2-internal domain-separation tags (`KEYAGG_LIST_TAG`, `KEYAGG_COEFF_TAG`, `AUX_TAG`,
+//!   `NONCE_TAG`, `DET_NONCE_TAG`, `NONCECOEF_TAG`):**
+//!   On `secp384k1` and `secp512k1`, these are the upstream C tags (`KeyAgg-{384,512}*`,
+//!   `MuSig-{384,512}/*`) cross-checked end-to-end against `callebtc/secp384k1` and
+//!   `callebtc/libsecp512k1`. On `finney384` and `finney512`, they are draft tags for future Go
+//!   MuSig2 interoperability (see `INTERNAL_TAGS_STATUS`).
 //!
 //! # Compile-Time Nonce-Reuse Prevention
 //!
@@ -45,6 +45,8 @@ macro_rules! impl_musig2 {
         field_bytes_len: $field_len:expr,
         compressed_len: $compressed_len:expr,
         pubnonce_len: $pubnonce_len:expr,
+        agg_sig_status: $agg_sig_status:expr,
+        internal_tags_status: $internal_tags_status:expr,
         keyagg_list_tag: $keyagg_list_tag:expr,
         keyagg_coeff_tag: $keyagg_coeff_tag:expr,
         aux_tag: $aux_tag:expr,
@@ -70,34 +72,45 @@ macro_rules! impl_musig2 {
         use sha2::Digest;
 
         /// Status of final MuSig2 aggregate signatures (`partial_sig_agg`).
-        pub const AGG_SIG_STATUS: &str =
-            "upstream-verified (verifies under roasbeef/finneycurves Schnorr Verify)";
+        pub const AGG_SIG_STATUS: &str = $agg_sig_status;
 
-        /// Status of MuSig2-internal KeyAgg & nonce tags (**draft `finneycurves-rs`**).
-        pub const INTERNAL_TAGS_STATUS: &str = "draft-finneycurves-rs";
+        /// Provenance and interoperability status of the MuSig2 KeyAgg & nonce domain tags.
+        pub const INTERNAL_TAGS_STATUS: &str = $internal_tags_status;
 
-        /// Draft BIP-327 KeyAgg list hash tag (`"secp{384,512}k1/MuSig2/KeyAgg list"`).
-        pub const KEYAGG_LIST_TAG_DRAFT: &str = $keyagg_list_tag;
+        /// BIP-327 KeyAgg list hash tag (status: [`INTERNAL_TAGS_STATUS`]).
+        pub const KEYAGG_LIST_TAG: &str = $keyagg_list_tag;
+        /// Alias for [`KEYAGG_LIST_TAG`].
+        pub const KEYAGG_LIST_TAG_DRAFT: &str = KEYAGG_LIST_TAG;
 
-        /// Draft BIP-327 KeyAgg coefficient hash tag (`"secp{384,512}k1/MuSig2/KeyAgg coefficient"`).
-        pub const KEYAGG_COEFF_TAG_DRAFT: &str = $keyagg_coeff_tag;
+        /// BIP-327 KeyAgg coefficient hash tag (status: [`INTERNAL_TAGS_STATUS`]).
+        pub const KEYAGG_COEFF_TAG: &str = $keyagg_coeff_tag;
+        /// Alias for [`KEYAGG_COEFF_TAG`].
+        pub const KEYAGG_COEFF_TAG_DRAFT: &str = KEYAGG_COEFF_TAG;
 
-        /// Draft BIP-327 nonce auxiliary-mask hash tag (`"secp{384,512}k1/MuSig2/aux"`).
-        pub const AUX_TAG_DRAFT: &str = $aux_tag;
+        /// BIP-327 nonce auxiliary-mask hash tag (status: [`INTERNAL_TAGS_STATUS`]).
+        pub const AUX_TAG: &str = $aux_tag;
+        /// Alias for [`AUX_TAG`].
+        pub const AUX_TAG_DRAFT: &str = AUX_TAG;
 
-        /// Draft BIP-327 nonce derivation hash tag (`"secp{384,512}k1/MuSig2/nonce"`).
-        pub const NONCE_TAG_DRAFT: &str = $nonce_tag;
+        /// BIP-327 nonce derivation hash tag (status: [`INTERNAL_TAGS_STATUS`]).
+        pub const NONCE_TAG: &str = $nonce_tag;
+        /// Alias for [`NONCE_TAG`].
+        pub const NONCE_TAG_DRAFT: &str = NONCE_TAG;
 
-        /// Draft BIP-327 stateless deterministic nonce hash tag (`"secp{384,512}k1/MuSig2/deterministic/nonce"`).
-        pub const DET_NONCE_TAG_DRAFT: &str = $det_nonce_tag;
+        /// BIP-327 stateless deterministic nonce hash tag (status: [`INTERNAL_TAGS_STATUS`]).
+        pub const DET_NONCE_TAG: &str = $det_nonce_tag;
+        /// Alias for [`DET_NONCE_TAG`].
+        pub const DET_NONCE_TAG_DRAFT: &str = DET_NONCE_TAG;
 
-        /// Draft BIP-327 nonce binding-coefficient hash tag (`"secp{384,512}k1/MuSig2/noncecoef"`).
-        pub const NONCECOEF_TAG_DRAFT: &str = $noncecoef_tag;
+        /// BIP-327 nonce binding-coefficient hash tag (status: [`INTERNAL_TAGS_STATUS`]).
+        pub const NONCECOEF_TAG: &str = $noncecoef_tag;
+        /// Alias for [`NONCECOEF_TAG`].
+        pub const NONCECOEF_TAG_DRAFT: &str = NONCECOEF_TAG;
 
-        /// Compressed SEC 1 individual public-key size (`49` bytes on Finney-384; `65` bytes on Finney-512).
+        /// Compressed SEC 1 individual public-key size (`49` bytes for 384-bit; `65` bytes for 512-bit).
         pub const PLAIN_PK_SIZE: usize = $compressed_len;
 
-        /// Serialized two-point public/aggregate nonce size (`98` bytes on Finney-384; `130` bytes on Finney-512).
+        /// Serialized two-point public/aggregate nonce size (`98` bytes for 384-bit; `130` bytes for 512-bit).
         pub const PUBNONCE_SIZE: usize = $pubnonce_len;
 
         /// Errors returned by MuSig2 key aggregation, tweaking, nonce processing, or signing.
@@ -658,8 +671,8 @@ macro_rules! impl_musig2 {
                 r_xbytes.copy_from_slice(r.x().as_slice());
                 let r_has_even_y = !bool::from(r.y_is_odd());
 
-                // Challenge uses upstream `CHALLENGE_TAG` (`"secp{384,512}k1/challenge"`) so final
-                // aggregate signatures are valid standard Finney Schnorr signatures!
+                // Challenge reuses `CHALLENGE_TAG` so final aggregate signatures verify as
+                // standard single-key Schnorr signatures on the active curve.
                 let mut he = tagged_hash_new(CHALLENGE_TAG.as_bytes());
                 he.update(&r_xbytes);
                 he.update(&q_xbytes);

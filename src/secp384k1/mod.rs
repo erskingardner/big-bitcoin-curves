@@ -174,7 +174,8 @@ pub mod ecdh {
     crate::ecdh_ops::impl_ecdh!(
         hasher: sha2::Sha384,
         field_bytes_len: 48,
-        compressed_len: 49
+        compressed_len: 49,
+        kdf_spec_status: "upstream-verified-c (SHA-384(encode_compressed(d * P)))"
     );
 }
 
@@ -186,6 +187,8 @@ pub mod schnorr {
         hasher: sha2::Sha384,
         field_bytes_len: 48,
         sig_bytes_len: 96,
+        spec_status: "upstream-verified (github.com/callebtc/secp384k1)",
+        nil_aux_rule: "zero-masked (aux_rand = 0x00^48 when aux == None/NULL, matching secp384k1_nonce_function_bip340)",
         aux_tag: "BIP0340-384/aux",
         nonce_tag: "BIP0340-384/nonce",
         challenge_tag: "BIP0340-384/challenge",
@@ -219,6 +222,7 @@ pub mod ellswift {
         hasher: sha2::Sha384,
         field_bytes_len: 48,
         ellswift_bytes_len: 96,
+        hash_tags_status: "upstream-verified XDH tag (bip324_ellswift_xonly_ecdh_384 in callebtc/secp384k1); create PRNG implementation-defined per BIP-324",
         create_tag: "secp384k1_ellswift_create",
         xdh_tag: "bip324_ellswift_xonly_ecdh_384"
     );
@@ -233,6 +237,8 @@ pub mod musig2 {
         field_bytes_len: 48,
         compressed_len: 49,
         pubnonce_len: 98,
+        agg_sig_status: "upstream-verified (verifies under callebtc/secp384k1 secp384k1_schnorrsig_verify)",
+        internal_tags_status: "upstream-verified (KeyAgg-384 / MuSig-384 tags in callebtc/secp384k1)",
         keyagg_list_tag: "KeyAgg-384 list",
         keyagg_coeff_tag: "KeyAgg-384 coefficient",
         aux_tag: "MuSig-384/aux",

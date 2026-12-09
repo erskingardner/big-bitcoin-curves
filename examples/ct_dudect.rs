@@ -42,6 +42,8 @@ use finneycurves::{
     },
     secp384k1, secp512k1,
 };
+#[cfg(feature = "finney")]
+use finneycurves::{finney384, finney512};
 
 const NUM_PERCENTILES: usize = 20;
 const NUM_TESTS: usize = 1 + NUM_PERCENTILES;
@@ -446,8 +448,626 @@ macro_rules! protocol_timings {
         }
     };
 }
-protocol_timings!(protocols384, secp384k1, 48, 96);
-protocol_timings!(protocols512, secp512k1, 64, 128);
+protocol_timings!(protocols_secp384, secp384k1, 48, 96);
+protocol_timings!(protocols_secp512, secp512k1, 64, 128);
+#[cfg(feature = "finney")]
+protocol_timings!(protocols_finney384, finney384, 48, 96);
+#[cfg(feature = "finney")]
+protocol_timings!(protocols_finney512, finney512, 64, 128);
+
+macro_rules! pair_timings {
+    ($fn_name:ident, $c384:ident, $c512:ident, $p384:ident, $p512:ident) => {
+        #[allow(clippy::too_many_lines)]
+        fn $fn_name(
+            fast_trials: usize,
+            med_trials: usize,
+            ec_trials: usize,
+        ) -> ([DudectResult; 2], Vec<DudectResult>) {
+            let mut setup_rng = Rng::new(0xF14E_E384_0512_C0DE);
+
+            // Precompute $c384 input pools
+            let mut fe384_small = [$c384::FieldElement::ONE; POOL_LEN];
+            let mut fe384_qr = [$c384::FieldElement::ONE; POOL_LEN];
+            let mut fe384_qnr = [$c384::FieldElement::ONE; POOL_LEN];
+            let mut bytes384_valid = [[0u8; 48]; POOL_LEN];
+            let mut bytes384_invalid = [[0xffu8; 48]; POOL_LEN];
+            let mut sc384_small = [$c384::Scalar::ONE; POOL_LEN];
+            let mut sc384_rand = [$c384::Scalar::ONE; POOL_LEN];
+            let mut sc384_pos_digits = [$c384::Scalar::ONE; POOL_LEN];
+            let mut sc384_neg_digits = [$c384::Scalar::ONE; POOL_LEN];
+            let mut sc384_vt_sparse = [$c384::Scalar::ONE; POOL_LEN];
+
+            for i in 0..POOL_LEN {
+                fe384_small[i] = $c384::FieldElement::from_u64((i as u64) + 1);
+                sc384_small[i] = $c384::Scalar::from_u64((i as u64) + 1);
+
+                let mut raw = [0u8; 48];
+                setup_rng.fill_bytes(&mut raw);
+                sc384_rand[i] = <$c384::Scalar as Reduce<$c384::FieldBytes>>::reduce(&raw.into());
+
+                raw[0] &= 0x7f;
+                bytes384_valid[i] = raw;
+                bytes384_invalid[i][47] = i as u8;
+
+                let x = $c384::FieldElement::from_bytes(&raw.into())
+                    .into_option()
+                    .unwrap_or($c384::GENERATOR_Y);
+                let sq = if bool::from(x.is_zero()) {
+                    $c384::FieldElement::ONE
+                } else {
+                    x.square()
+                };
+                fe384_qr[i] = sq;
+                fe384_qnr[i] = sq * $c384::FieldElement::MULTIPLICATIVE_GENERATOR;
+
+                let mut pos = [0x11u8; 48];
+                pos[0] = 0x01;
+                pos[47] ^= (i as u8) & 0x07;
+                sc384_pos_digits[i] = $c384::Scalar::from_repr(pos.into()).unwrap();
+
+                let mut neg = [0x99u8; 48];
+                neg[0] = 0x09;
+                neg[47] ^= (i as u8) & 0x07;
+                sc384_neg_digits[i] = $c384::Scalar::from_repr(neg.into()).unwrap();
+
+                let mut sp = [0u8; 48];
+                sp[25] = 0x40;
+                sp[47] = (i as u8) | 1;
+                sc384_vt_sparse[i] = $c384::Scalar::from_repr(sp.into()).unwrap();
+            }
+            let pt384 = $c384::mul_base_ct(&sc384_rand[0]);
+
+            // Precompute $c512 input pools
+            let mut fe512_small = [$c512::FieldElement::ONE; POOL_LEN];
+            let mut fe512_qr = [$c512::FieldElement::ONE; POOL_LEN];
+            let mut fe512_qnr = [$c512::FieldElement::ONE; POOL_LEN];
+            let mut bytes512_valid = [[0u8; 64]; POOL_LEN];
+            let mut bytes512_invalid = [[0xffu8; 64]; POOL_LEN];
+            let mut sc512_small = [$c512::Scalar::ONE; POOL_LEN];
+            let mut sc512_rand = [$c512::Scalar::ONE; POOL_LEN];
+            let mut sc512_pos_digits = [$c512::Scalar::ONE; POOL_LEN];
+            let mut sc512_neg_digits = [$c512::Scalar::ONE; POOL_LEN];
+            let mut sc512_vt_sparse = [$c512::Scalar::ONE; POOL_LEN];
+
+            for i in 0..POOL_LEN {
+                fe512_small[i] = $c512::FieldElement::from_u64((i as u64) + 1);
+                sc512_small[i] = $c512::Scalar::from_u64((i as u64) + 1);
+
+                let mut raw = [0u8; 64];
+                setup_rng.fill_bytes(&mut raw);
+                sc512_rand[i] = <$c512::Scalar as Reduce<$c512::FieldBytes>>::reduce(&raw.into());
+
+                raw[0] &= 0x7f;
+                bytes512_valid[i] = raw;
+                bytes512_invalid[i][63] = i as u8;
+
+                let x = $c512::FieldElement::from_bytes(&raw.into())
+                    .into_option()
+                    .unwrap_or($c512::GENERATOR_Y);
+                let sq = if bool::from(x.is_zero()) {
+                    $c512::FieldElement::ONE
+                } else {
+                    x.square()
+                };
+                fe512_qr[i] = sq;
+                fe512_qnr[i] = sq * $c512::FieldElement::MULTIPLICATIVE_GENERATOR;
+
+                let mut pos = [0x11u8; 64];
+                pos[0] = 0x01;
+                pos[63] ^= (i as u8) & 0x07;
+                sc512_pos_digits[i] = $c512::Scalar::from_repr(pos.into()).unwrap();
+
+                let mut neg = [0x99u8; 64];
+                neg[0] = 0x09;
+                neg[63] ^= (i as u8) & 0x07;
+                sc512_neg_digits[i] = $c512::Scalar::from_repr(neg.into()).unwrap();
+
+                let mut sp = [0u8; 64];
+                sp[33] = 0x40;
+                sp[63] = (i as u8) | 1;
+                sc512_vt_sparse[i] = $c512::Scalar::from_repr(sp.into()).unwrap();
+            }
+            let pt512 = $c512::mul_base_ct(&sc512_rand[0]);
+
+            // Precompute protocol-level constant-time pools (Schnorr parity/signing, ECDH, ElligatorSwift)
+            let mut sk384_even_y = [[0u8; 48]; POOL_LEN];
+            let mut sk384_odd_y = [[0u8; 48]; POOL_LEN];
+            let mut even384_n = 0usize;
+            let mut odd384_n = 0usize;
+            while even384_n < POOL_LEN || odd384_n < POOL_LEN {
+                let mut raw = [0u8; 48];
+                setup_rng.fill_bytes(&mut raw);
+                let sc = <$c384::Scalar as Reduce<$c384::FieldBytes>>::reduce(&raw.into());
+                if bool::from(sc.is_zero()) {
+                    continue;
+                }
+                let pt = $c384::mul_base_ct(&sc).to_affine();
+                let mut b = [0u8; 48];
+                b.copy_from_slice(sc.to_repr().as_slice());
+                if bool::from(pt.y_is_odd()) {
+                    if odd384_n < POOL_LEN {
+                        sk384_odd_y[odd384_n] = b;
+                        odd384_n += 1;
+                    }
+                } else if even384_n < POOL_LEN {
+                    sk384_even_y[even384_n] = b;
+                    even384_n += 1;
+                }
+            }
+
+            let mut sk512_even_y = [[0u8; 64]; POOL_LEN];
+            let mut sk512_odd_y = [[0u8; 64]; POOL_LEN];
+            let mut even512_n = 0usize;
+            let mut odd512_n = 0usize;
+            while even512_n < POOL_LEN || odd512_n < POOL_LEN {
+                let mut raw = [0u8; 64];
+                setup_rng.fill_bytes(&mut raw);
+                let sc = <$c512::Scalar as Reduce<$c512::FieldBytes>>::reduce(&raw.into());
+                if bool::from(sc.is_zero()) {
+                    continue;
+                }
+                let pt = $c512::mul_base_ct(&sc).to_affine();
+                let mut b = [0u8; 64];
+                b.copy_from_slice(sc.to_repr().as_slice());
+                if bool::from(pt.y_is_odd()) {
+                    if odd512_n < POOL_LEN {
+                        sk512_odd_y[odd512_n] = b;
+                        odd512_n += 1;
+                    }
+                } else if even512_n < POOL_LEN {
+                    sk512_even_y[even512_n] = b;
+                    even512_n += 1;
+                }
+            }
+
+            let nz384_one = $c384::NonZeroScalar::new($c384::Scalar::ONE).unwrap();
+            let nz512_one = $c512::NonZeroScalar::new($c512::Scalar::ONE).unwrap();
+            let mut nz384_small = [nz384_one; POOL_LEN];
+            let mut nz384_rand = [nz384_one; POOL_LEN];
+            let mut nz512_small = [nz512_one; POOL_LEN];
+            let mut nz512_rand = [nz512_one; POOL_LEN];
+            let mut ell384_case0 =
+                [$c384::ellswift::EllSwiftPubKey::from_bytes([0u8; 96]); POOL_LEN];
+            let mut ell384_case2 =
+                [$c384::ellswift::EllSwiftPubKey::from_bytes([0u8; 96]); POOL_LEN];
+            let gx384 = $c384::GENERATOR_X;
+            let mut c0_idx = 0usize;
+            let mut c2_idx = 0usize;
+            while c0_idx < POOL_LEN || c2_idx < POOL_LEN {
+                let mut raw = [0u8; 48];
+                setup_rng.fill_bytes(&mut raw);
+                let u = $c384::FieldElement::reduce_bytes(&raw);
+                if c0_idx < POOL_LEN
+                    && let Some(t) = $c384::ellswift::xswiftec_inv(&gx384, &u, 0)
+                {
+                    let mut buf = [0u8; 96];
+                    buf[..48].copy_from_slice(u.to_bytes().as_slice());
+                    buf[48..].copy_from_slice(t.to_bytes().as_slice());
+                    ell384_case0[c0_idx] = $c384::ellswift::EllSwiftPubKey::from_bytes(buf);
+                    c0_idx += 1;
+                }
+                if c2_idx < POOL_LEN
+                    && let Some(t) = $c384::ellswift::xswiftec_inv(&gx384, &u, 2)
+                {
+                    let mut buf = [0u8; 96];
+                    buf[..48].copy_from_slice(u.to_bytes().as_slice());
+                    buf[48..].copy_from_slice(t.to_bytes().as_slice());
+                    ell384_case2[c2_idx] = $c384::ellswift::EllSwiftPubKey::from_bytes(buf);
+                    c2_idx += 1;
+                }
+            }
+            for i in 0..POOL_LEN {
+                nz384_small[i] = $c384::NonZeroScalar::new(sc384_small[i]).unwrap();
+                nz384_rand[i] = $c384::NonZeroScalar::new(if bool::from(sc384_rand[i].is_zero()) {
+                    $c384::Scalar::ONE
+                } else {
+                    sc384_rand[i]
+                })
+                .unwrap();
+                nz512_small[i] = $c512::NonZeroScalar::new(sc512_small[i]).unwrap();
+                nz512_rand[i] = $c512::NonZeroScalar::new(if bool::from(sc512_rand[i].is_zero()) {
+                    $c512::Scalar::ONE
+                } else {
+                    sc512_rand[i]
+                })
+                .unwrap();
+            }
+            let pt384_aff = pt384.to_affine();
+            let pt512_aff = pt512.to_affine();
+            let aux384_fixed = [0x3cu8; 48];
+            let aux512_fixed = [0x3cu8; 64];
+
+            // -------------------------------------------------------------------------
+            // 1. Positive controls (variable-time functions MUST leak!)
+            // -------------------------------------------------------------------------
+            let controls = [
+                measure_dudect_pool(
+                    concat!(
+                        "CONTROL_VARTIME ",
+                        stringify!($c384),
+                        "::double_mul_vartime"
+                    ),
+                    ec_trials,
+                    101,
+                    [&sc384_vt_sparse, &sc384_rand],
+                    |k, _| k,
+                    |k| {
+                        black_box($c384::double_mul_vartime(&k, black_box(&pt384), &k));
+                    },
+                ),
+                measure_dudect_pool(
+                    concat!(
+                        "CONTROL_VARTIME ",
+                        stringify!($c512),
+                        "::double_mul_vartime"
+                    ),
+                    ec_trials,
+                    102,
+                    [&sc512_vt_sparse, &sc512_rand],
+                    |k, _| k,
+                    |k| {
+                        black_box($c512::double_mul_vartime(&k, black_box(&pt512), &k));
+                    },
+                ),
+            ];
+
+            // -------------------------------------------------------------------------
+            // 2. Constant-time target operations (zero class branching inside timed op)
+            // -------------------------------------------------------------------------
+            let mut ct_results = vec![
+                // --- $c384 ---
+                run_dudect_pool(
+                    concat!(stringify!($c384), "::field::mul (x32 chain, small vs rand)"),
+                    fast_trials,
+                    201,
+                    &fe384_small,
+                    &fe384_qr,
+                    |x| {
+                        let mut acc = x;
+                        for _ in 0..32 {
+                            acc = black_box(acc) * black_box(x);
+                        }
+                        black_box(acc);
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c384), "::field::mul (x32 chain, QR vs QNR)"),
+                    fast_trials,
+                    202,
+                    &fe384_qr,
+                    &fe384_qnr,
+                    |x| {
+                        let mut acc = x;
+                        for _ in 0..32 {
+                            acc = black_box(acc) * black_box(x);
+                        }
+                        black_box(acc);
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c384), "::field::invert (small vs rand)"),
+                    med_trials,
+                    203,
+                    &fe384_small,
+                    &fe384_qr,
+                    |x| {
+                        black_box(x.invert());
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c384), "::field::sqrt (QR vs QNR)"),
+                    med_trials,
+                    204,
+                    &fe384_qr,
+                    &fe384_qnr,
+                    |x| {
+                        black_box(x.sqrt());
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c384), "::scalar::from_repr (x32 <n vs >=n)"),
+                    fast_trials,
+                    205,
+                    &bytes384_valid,
+                    &bytes384_invalid,
+                    |mut raw| {
+                        for i in 0..32u8 {
+                            raw[47] = raw[47].wrapping_add(i);
+                            black_box($c384::Scalar::from_repr(black_box(raw.into())));
+                        }
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c384), "::scalar::invert (small vs rand)"),
+                    med_trials,
+                    206,
+                    &sc384_small,
+                    &sc384_rand,
+                    |k| {
+                        black_box(Field::invert(&k));
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c384), "::split_scalar_glv (x16, small vs rand)"),
+                    fast_trials,
+                    207,
+                    &sc384_small,
+                    &sc384_rand,
+                    |k| {
+                        for _ in 0..16 {
+                            black_box($c384::split_scalar_glv(black_box(&k)));
+                        }
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c384), "::split_scalar_glv (x16, pos vs neg)"),
+                    fast_trials,
+                    208,
+                    &sc384_pos_digits,
+                    &sc384_neg_digits,
+                    |k| {
+                        for _ in 0..16 {
+                            black_box($c384::split_scalar_glv(black_box(&k)));
+                        }
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c384), "::mul_base_ct (small vs rand)"),
+                    ec_trials,
+                    209,
+                    &sc384_small,
+                    &sc384_rand,
+                    |k| {
+                        black_box($c384::mul_base_ct(&k));
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c384), "::mul_base_ct (pos vs neg digits)"),
+                    ec_trials,
+                    210,
+                    &sc384_pos_digits,
+                    &sc384_neg_digits,
+                    |k| {
+                        black_box($c384::mul_base_ct(&k));
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c384), "::mul_ct (small vs rand)"),
+                    ec_trials,
+                    211,
+                    &sc384_small,
+                    &sc384_rand,
+                    |k| {
+                        black_box($c384::mul_ct(black_box(&pt384), &k));
+                    },
+                ),
+                // --- $c512 ---
+                run_dudect_pool(
+                    concat!(stringify!($c512), "::field::mul (x32 chain, small vs rand)"),
+                    fast_trials,
+                    301,
+                    &fe512_small,
+                    &fe512_qr,
+                    |x| {
+                        let mut acc = x;
+                        for _ in 0..32 {
+                            acc = black_box(acc) * black_box(x);
+                        }
+                        black_box(acc);
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c512), "::field::mul (x32 chain, QR vs QNR)"),
+                    fast_trials,
+                    302,
+                    &fe512_qr,
+                    &fe512_qnr,
+                    |x| {
+                        let mut acc = x;
+                        for _ in 0..32 {
+                            acc = black_box(acc) * black_box(x);
+                        }
+                        black_box(acc);
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c512), "::field::invert (small vs rand)"),
+                    med_trials,
+                    303,
+                    &fe512_small,
+                    &fe512_qr,
+                    |x| {
+                        black_box(x.invert());
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c512), "::field::sqrt (QR vs QNR)"),
+                    med_trials,
+                    304,
+                    &fe512_qr,
+                    &fe512_qnr,
+                    |x| {
+                        black_box(x.sqrt());
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c512), "::scalar::from_repr (x32 <n vs >=n)"),
+                    fast_trials,
+                    305,
+                    &bytes512_valid,
+                    &bytes512_invalid,
+                    |mut raw| {
+                        for i in 0..32u8 {
+                            raw[63] = raw[63].wrapping_add(i);
+                            black_box($c512::Scalar::from_repr(black_box(raw.into())));
+                        }
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c512), "::scalar::invert (small vs rand)"),
+                    med_trials,
+                    306,
+                    &sc512_small,
+                    &sc512_rand,
+                    |k| {
+                        black_box(Field::invert(&k));
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c512), "::split_scalar_glv (x16, small vs rand)"),
+                    fast_trials,
+                    307,
+                    &sc512_small,
+                    &sc512_rand,
+                    |k| {
+                        for _ in 0..16 {
+                            black_box($c512::split_scalar_glv(black_box(&k)));
+                        }
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c512), "::split_scalar_glv (x16, pos vs neg)"),
+                    fast_trials,
+                    308,
+                    &sc512_pos_digits,
+                    &sc512_neg_digits,
+                    |k| {
+                        for _ in 0..16 {
+                            black_box($c512::split_scalar_glv(black_box(&k)));
+                        }
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c512), "::mul_base_ct (small vs rand)"),
+                    ec_trials,
+                    309,
+                    &sc512_small,
+                    &sc512_rand,
+                    |k| {
+                        black_box($c512::mul_base_ct(&k));
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c512), "::mul_base_ct (pos vs neg digits)"),
+                    ec_trials,
+                    310,
+                    &sc512_pos_digits,
+                    &sc512_neg_digits,
+                    |k| {
+                        black_box($c512::mul_base_ct(&k));
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c512), "::mul_ct (small vs rand)"),
+                    ec_trials,
+                    311,
+                    &sc512_small,
+                    &sc512_rand,
+                    |k| {
+                        black_box($c512::mul_ct(black_box(&pt512), &k));
+                    },
+                ),
+                // Protocol constant-time checks (Schnorr keygen/sign, ECDH, ElligatorSwift decode)
+                run_dudect_pool(
+                    concat!(stringify!($c384), "::schnorr::keygen (even vs odd y)"),
+                    ec_trials,
+                    401,
+                    &sk384_even_y,
+                    &sk384_odd_y,
+                    |skb| {
+                        let _ = black_box($c384::schnorr::SigningKey::from_bytes(&skb));
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c384), "::schnorr::sign (small vs rand sk)"),
+                    ec_trials,
+                    402,
+                    &nz384_small,
+                    &nz384_rand,
+                    |nz| {
+                        let sk = $c384::schnorr::SigningKey::from(nz);
+                        let _ = black_box(sk.sign_with_aux(
+                            black_box(b"dudect schnorr msg"),
+                            black_box(&aux384_fixed),
+                        ));
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c384), "::ecdh::diffie_hellman (small vs rand)"),
+                    ec_trials,
+                    403,
+                    &nz384_small,
+                    &nz384_rand,
+                    |nz| {
+                        black_box($c384::ecdh::diffie_hellman(&nz, black_box(&pt384_aff)));
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c384), "::ellswift::decode (case0 vs case2)"),
+                    ec_trials,
+                    404,
+                    &ell384_case0,
+                    &ell384_case2,
+                    |ell| {
+                        black_box(ell.decode_xonly());
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c512), "::schnorr::keygen (even vs odd y)"),
+                    ec_trials,
+                    405,
+                    &sk512_even_y,
+                    &sk512_odd_y,
+                    |skb| {
+                        let _ = black_box($c512::schnorr::SigningKey::from_bytes(&skb));
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c512), "::schnorr::sign (small vs rand sk)"),
+                    ec_trials,
+                    406,
+                    &nz512_small,
+                    &nz512_rand,
+                    |nz| {
+                        let sk = $c512::schnorr::SigningKey::from(nz);
+                        let _ = black_box(sk.sign_with_aux(
+                            black_box(b"dudect schnorr msg"),
+                            black_box(&aux512_fixed),
+                        ));
+                    },
+                ),
+                run_dudect_pool(
+                    concat!(stringify!($c512), "::ecdh::diffie_hellman (small vs rand)"),
+                    ec_trials,
+                    407,
+                    &nz512_small,
+                    &nz512_rand,
+                    |nz| {
+                        black_box($c512::ecdh::diffie_hellman(&nz, black_box(&pt512_aff)));
+                    },
+                ),
+            ];
+            ct_results.extend($p384(ec_trials, 410, &nz384_small, &nz384_rand));
+            ct_results.extend($p512(ec_trials, 420, &nz512_small, &nz512_rand));
+            (controls, ct_results)
+        }
+    };
+}
+pair_timings!(
+    run_secp_pair,
+    secp384k1,
+    secp512k1,
+    protocols_secp384,
+    protocols_secp512
+);
+#[cfg(feature = "finney")]
+pair_timings!(
+    run_finney_pair,
+    finney384,
+    finney512,
+    protocols_finney384,
+    protocols_finney512
+);
 
 #[allow(clippy::too_many_lines)]
 fn main() {
@@ -470,243 +1090,23 @@ fn main() {
     );
     println!("{}", "-".repeat(110));
 
-    let mut setup_rng = Rng::new(0xF14E_E384_0512_C0DE);
-
-    // Precompute secp384k1 input pools
-    let mut fe384_small = [secp384k1::FieldElement::ONE; POOL_LEN];
-    let mut fe384_qr = [secp384k1::FieldElement::ONE; POOL_LEN];
-    let mut fe384_qnr = [secp384k1::FieldElement::ONE; POOL_LEN];
-    let mut bytes384_valid = [[0u8; 48]; POOL_LEN];
-    let mut bytes384_invalid = [[0xffu8; 48]; POOL_LEN];
-    let mut sc384_small = [secp384k1::Scalar::ONE; POOL_LEN];
-    let mut sc384_rand = [secp384k1::Scalar::ONE; POOL_LEN];
-    let mut sc384_pos_digits = [secp384k1::Scalar::ONE; POOL_LEN];
-    let mut sc384_neg_digits = [secp384k1::Scalar::ONE; POOL_LEN];
-    let mut sc384_vt_sparse = [secp384k1::Scalar::ONE; POOL_LEN];
-
-    for i in 0..POOL_LEN {
-        fe384_small[i] = secp384k1::FieldElement::from_u64((i as u64) + 1);
-        sc384_small[i] = secp384k1::Scalar::from_u64((i as u64) + 1);
-
-        let mut raw = [0u8; 48];
-        setup_rng.fill_bytes(&mut raw);
-        sc384_rand[i] = <secp384k1::Scalar as Reduce<secp384k1::FieldBytes>>::reduce(&raw.into());
-
-        raw[0] &= 0x7f;
-        bytes384_valid[i] = raw;
-        bytes384_invalid[i][47] = i as u8;
-
-        let x = secp384k1::FieldElement::from_bytes(&raw.into())
-            .into_option()
-            .unwrap_or(secp384k1::GENERATOR_Y);
-        let sq = if bool::from(x.is_zero()) {
-            secp384k1::FieldElement::ONE
-        } else {
-            x.square()
-        };
-        fe384_qr[i] = sq;
-        fe384_qnr[i] = sq * secp384k1::FieldElement::MULTIPLICATIVE_GENERATOR;
-
-        let mut pos = [0x11u8; 48];
-        pos[0] = 0x01;
-        pos[47] ^= (i as u8) & 0x07;
-        sc384_pos_digits[i] = secp384k1::Scalar::from_repr(pos.into()).unwrap();
-
-        let mut neg = [0x99u8; 48];
-        neg[0] = 0x09;
-        neg[47] ^= (i as u8) & 0x07;
-        sc384_neg_digits[i] = secp384k1::Scalar::from_repr(neg.into()).unwrap();
-
-        let mut sp = [0u8; 48];
-        sp[25] = 0x40;
-        sp[47] = (i as u8) | 1;
-        sc384_vt_sparse[i] = secp384k1::Scalar::from_repr(sp.into()).unwrap();
-    }
-    let pt384 = secp384k1::mul_base_ct(&sc384_rand[0]);
-
-    // Precompute secp512k1 input pools
-    let mut fe512_small = [secp512k1::FieldElement::ONE; POOL_LEN];
-    let mut fe512_qr = [secp512k1::FieldElement::ONE; POOL_LEN];
-    let mut fe512_qnr = [secp512k1::FieldElement::ONE; POOL_LEN];
-    let mut bytes512_valid = [[0u8; 64]; POOL_LEN];
-    let mut bytes512_invalid = [[0xffu8; 64]; POOL_LEN];
-    let mut sc512_small = [secp512k1::Scalar::ONE; POOL_LEN];
-    let mut sc512_rand = [secp512k1::Scalar::ONE; POOL_LEN];
-    let mut sc512_pos_digits = [secp512k1::Scalar::ONE; POOL_LEN];
-    let mut sc512_neg_digits = [secp512k1::Scalar::ONE; POOL_LEN];
-    let mut sc512_vt_sparse = [secp512k1::Scalar::ONE; POOL_LEN];
-
-    for i in 0..POOL_LEN {
-        fe512_small[i] = secp512k1::FieldElement::from_u64((i as u64) + 1);
-        sc512_small[i] = secp512k1::Scalar::from_u64((i as u64) + 1);
-
-        let mut raw = [0u8; 64];
-        setup_rng.fill_bytes(&mut raw);
-        sc512_rand[i] = <secp512k1::Scalar as Reduce<secp512k1::FieldBytes>>::reduce(&raw.into());
-
-        raw[0] &= 0x7f;
-        bytes512_valid[i] = raw;
-        bytes512_invalid[i][63] = i as u8;
-
-        let x = secp512k1::FieldElement::from_bytes(&raw.into())
-            .into_option()
-            .unwrap_or(secp512k1::GENERATOR_Y);
-        let sq = if bool::from(x.is_zero()) {
-            secp512k1::FieldElement::ONE
-        } else {
-            x.square()
-        };
-        fe512_qr[i] = sq;
-        fe512_qnr[i] = sq * secp512k1::FieldElement::MULTIPLICATIVE_GENERATOR;
-
-        let mut pos = [0x11u8; 64];
-        pos[0] = 0x01;
-        pos[63] ^= (i as u8) & 0x07;
-        sc512_pos_digits[i] = secp512k1::Scalar::from_repr(pos.into()).unwrap();
-
-        let mut neg = [0x99u8; 64];
-        neg[0] = 0x09;
-        neg[63] ^= (i as u8) & 0x07;
-        sc512_neg_digits[i] = secp512k1::Scalar::from_repr(neg.into()).unwrap();
-
-        let mut sp = [0u8; 64];
-        sp[33] = 0x40;
-        sp[63] = (i as u8) | 1;
-        sc512_vt_sparse[i] = secp512k1::Scalar::from_repr(sp.into()).unwrap();
-    }
-    let pt512 = secp512k1::mul_base_ct(&sc512_rand[0]);
-
-    // Precompute protocol-level constant-time pools (Schnorr parity/signing, ECDH, ElligatorSwift)
-    let mut sk384_even_y = [[0u8; 48]; POOL_LEN];
-    let mut sk384_odd_y = [[0u8; 48]; POOL_LEN];
-    let mut even384_n = 0usize;
-    let mut odd384_n = 0usize;
-    while even384_n < POOL_LEN || odd384_n < POOL_LEN {
-        let mut raw = [0u8; 48];
-        setup_rng.fill_bytes(&mut raw);
-        let sc = <secp384k1::Scalar as Reduce<secp384k1::FieldBytes>>::reduce(&raw.into());
-        if bool::from(sc.is_zero()) {
-            continue;
-        }
-        let pt = secp384k1::mul_base_ct(&sc).to_affine();
-        let mut b = [0u8; 48];
-        b.copy_from_slice(sc.to_repr().as_slice());
-        if bool::from(pt.y_is_odd()) {
-            if odd384_n < POOL_LEN {
-                sk384_odd_y[odd384_n] = b;
-                odd384_n += 1;
-            }
-        } else if even384_n < POOL_LEN {
-            sk384_even_y[even384_n] = b;
-            even384_n += 1;
-        }
-    }
-
-    let mut sk512_even_y = [[0u8; 64]; POOL_LEN];
-    let mut sk512_odd_y = [[0u8; 64]; POOL_LEN];
-    let mut even512_n = 0usize;
-    let mut odd512_n = 0usize;
-    while even512_n < POOL_LEN || odd512_n < POOL_LEN {
-        let mut raw = [0u8; 64];
-        setup_rng.fill_bytes(&mut raw);
-        let sc = <secp512k1::Scalar as Reduce<secp512k1::FieldBytes>>::reduce(&raw.into());
-        if bool::from(sc.is_zero()) {
-            continue;
-        }
-        let pt = secp512k1::mul_base_ct(&sc).to_affine();
-        let mut b = [0u8; 64];
-        b.copy_from_slice(sc.to_repr().as_slice());
-        if bool::from(pt.y_is_odd()) {
-            if odd512_n < POOL_LEN {
-                sk512_odd_y[odd512_n] = b;
-                odd512_n += 1;
-            }
-        } else if even512_n < POOL_LEN {
-            sk512_even_y[even512_n] = b;
-            even512_n += 1;
-        }
-    }
-
-    let nz384_one = secp384k1::NonZeroScalar::new(secp384k1::Scalar::ONE).unwrap();
-    let nz512_one = secp512k1::NonZeroScalar::new(secp512k1::Scalar::ONE).unwrap();
-    let mut nz384_small = [nz384_one; POOL_LEN];
-    let mut nz384_rand = [nz384_one; POOL_LEN];
-    let mut nz512_small = [nz512_one; POOL_LEN];
-    let mut nz512_rand = [nz512_one; POOL_LEN];
-    let mut ell384_case0 = [secp384k1::ellswift::EllSwiftPubKey::from_bytes([0u8; 96]); POOL_LEN];
-    let mut ell384_case2 = [secp384k1::ellswift::EllSwiftPubKey::from_bytes([0u8; 96]); POOL_LEN];
-    let gx384 = secp384k1::GENERATOR_X;
-    let mut c0_idx = 0usize;
-    let mut c2_idx = 0usize;
-    while c0_idx < POOL_LEN || c2_idx < POOL_LEN {
-        let mut raw = [0u8; 48];
-        setup_rng.fill_bytes(&mut raw);
-        let u = secp384k1::FieldElement::reduce_bytes(&raw);
-        if c0_idx < POOL_LEN
-            && let Some(t) = secp384k1::ellswift::xswiftec_inv(&gx384, &u, 0)
+    let (controls, ct_results) = {
+        let (secp_controls, secp_results) = run_secp_pair(fast_trials, med_trials, ec_trials);
+        #[cfg(not(feature = "finney"))]
         {
-            let mut buf = [0u8; 96];
-            buf[..48].copy_from_slice(u.to_bytes().as_slice());
-            buf[48..].copy_from_slice(t.to_bytes().as_slice());
-            ell384_case0[c0_idx] = secp384k1::ellswift::EllSwiftPubKey::from_bytes(buf);
-            c0_idx += 1;
+            (Vec::from(secp_controls), secp_results)
         }
-        if c2_idx < POOL_LEN
-            && let Some(t) = secp384k1::ellswift::xswiftec_inv(&gx384, &u, 2)
+        #[cfg(feature = "finney")]
         {
-            let mut buf = [0u8; 96];
-            buf[..48].copy_from_slice(u.to_bytes().as_slice());
-            buf[48..].copy_from_slice(t.to_bytes().as_slice());
-            ell384_case2[c2_idx] = secp384k1::ellswift::EllSwiftPubKey::from_bytes(buf);
-            c2_idx += 1;
+            let mut controls = Vec::from(secp_controls);
+            let mut results = secp_results;
+            let (finney_controls, finney_results) =
+                run_finney_pair(fast_trials, med_trials, ec_trials);
+            controls.extend(finney_controls);
+            results.extend(finney_results);
+            (controls, results)
         }
-    }
-    for i in 0..POOL_LEN {
-        nz384_small[i] = secp384k1::NonZeroScalar::new(sc384_small[i]).unwrap();
-        nz384_rand[i] = secp384k1::NonZeroScalar::new(if bool::from(sc384_rand[i].is_zero()) {
-            secp384k1::Scalar::ONE
-        } else {
-            sc384_rand[i]
-        })
-        .unwrap();
-        nz512_small[i] = secp512k1::NonZeroScalar::new(sc512_small[i]).unwrap();
-        nz512_rand[i] = secp512k1::NonZeroScalar::new(if bool::from(sc512_rand[i].is_zero()) {
-            secp512k1::Scalar::ONE
-        } else {
-            sc512_rand[i]
-        })
-        .unwrap();
-    }
-    let pt384_aff = pt384.to_affine();
-    let pt512_aff = pt512.to_affine();
-    let aux384_fixed = [0x3cu8; 48];
-    let aux512_fixed = [0x3cu8; 64];
-
-    // -------------------------------------------------------------------------
-    // 1. Positive controls (variable-time functions MUST leak!)
-    // -------------------------------------------------------------------------
-    let controls = [
-        measure_dudect_pool(
-            "CONTROL_VARTIME secp384k1::double_mul_vartime",
-            ec_trials,
-            101,
-            [&sc384_vt_sparse, &sc384_rand],
-            |k, _| k,
-            |k| {
-                black_box(secp384k1::double_mul_vartime(&k, black_box(&pt384), &k));
-            },
-        ),
-        measure_dudect_pool(
-            "CONTROL_VARTIME secp512k1::double_mul_vartime",
-            ec_trials,
-            102,
-            [&sc512_vt_sparse, &sc512_rand],
-            |k, _| k,
-            |k| {
-                black_box(secp512k1::double_mul_vartime(&k, black_box(&pt512), &k));
-            },
-        ),
-    ];
+    };
 
     let mut control_failed = false;
     for res in &controls {
@@ -727,343 +1127,6 @@ fn main() {
     }
 
     println!("{}", "-".repeat(110));
-
-    // -------------------------------------------------------------------------
-    // 2. Constant-time target operations (zero class branching inside timed op)
-    // -------------------------------------------------------------------------
-    let mut ct_results = vec![
-        // --- secp384k1 ---
-        run_dudect_pool(
-            "secp384k1::field::mul (x32 chain, small vs rand)",
-            fast_trials,
-            201,
-            &fe384_small,
-            &fe384_qr,
-            |x| {
-                let mut acc = x;
-                for _ in 0..32 {
-                    acc = black_box(acc) * black_box(x);
-                }
-                black_box(acc);
-            },
-        ),
-        run_dudect_pool(
-            "secp384k1::field::mul (x32 chain, QR vs QNR)",
-            fast_trials,
-            202,
-            &fe384_qr,
-            &fe384_qnr,
-            |x| {
-                let mut acc = x;
-                for _ in 0..32 {
-                    acc = black_box(acc) * black_box(x);
-                }
-                black_box(acc);
-            },
-        ),
-        run_dudect_pool(
-            "secp384k1::field::invert (small vs rand)",
-            med_trials,
-            203,
-            &fe384_small,
-            &fe384_qr,
-            |x| {
-                black_box(x.invert());
-            },
-        ),
-        run_dudect_pool(
-            "secp384k1::field::sqrt (QR vs QNR)",
-            med_trials,
-            204,
-            &fe384_qr,
-            &fe384_qnr,
-            |x| {
-                black_box(x.sqrt());
-            },
-        ),
-        run_dudect_pool(
-            "secp384k1::scalar::from_repr (x32 <n vs >=n)",
-            fast_trials,
-            205,
-            &bytes384_valid,
-            &bytes384_invalid,
-            |mut raw| {
-                for i in 0..32u8 {
-                    raw[47] = raw[47].wrapping_add(i);
-                    black_box(secp384k1::Scalar::from_repr(black_box(raw.into())));
-                }
-            },
-        ),
-        run_dudect_pool(
-            "secp384k1::scalar::invert (small vs rand)",
-            med_trials,
-            206,
-            &sc384_small,
-            &sc384_rand,
-            |k| {
-                black_box(Field::invert(&k));
-            },
-        ),
-        run_dudect_pool(
-            "secp384k1::split_scalar_glv (x16, small vs rand)",
-            fast_trials,
-            207,
-            &sc384_small,
-            &sc384_rand,
-            |k| {
-                for _ in 0..16 {
-                    black_box(secp384k1::split_scalar_glv(black_box(&k)));
-                }
-            },
-        ),
-        run_dudect_pool(
-            "secp384k1::split_scalar_glv (x16, pos vs neg)",
-            fast_trials,
-            208,
-            &sc384_pos_digits,
-            &sc384_neg_digits,
-            |k| {
-                for _ in 0..16 {
-                    black_box(secp384k1::split_scalar_glv(black_box(&k)));
-                }
-            },
-        ),
-        run_dudect_pool(
-            "secp384k1::mul_base_ct (small vs rand)",
-            ec_trials,
-            209,
-            &sc384_small,
-            &sc384_rand,
-            |k| {
-                black_box(secp384k1::mul_base_ct(&k));
-            },
-        ),
-        run_dudect_pool(
-            "secp384k1::mul_base_ct (pos vs neg digits)",
-            ec_trials,
-            210,
-            &sc384_pos_digits,
-            &sc384_neg_digits,
-            |k| {
-                black_box(secp384k1::mul_base_ct(&k));
-            },
-        ),
-        run_dudect_pool(
-            "secp384k1::mul_ct (small vs rand)",
-            ec_trials,
-            211,
-            &sc384_small,
-            &sc384_rand,
-            |k| {
-                black_box(secp384k1::mul_ct(black_box(&pt384), &k));
-            },
-        ),
-        // --- secp512k1 ---
-        run_dudect_pool(
-            "secp512k1::field::mul (x32 chain, small vs rand)",
-            fast_trials,
-            301,
-            &fe512_small,
-            &fe512_qr,
-            |x| {
-                let mut acc = x;
-                for _ in 0..32 {
-                    acc = black_box(acc) * black_box(x);
-                }
-                black_box(acc);
-            },
-        ),
-        run_dudect_pool(
-            "secp512k1::field::mul (x32 chain, QR vs QNR)",
-            fast_trials,
-            302,
-            &fe512_qr,
-            &fe512_qnr,
-            |x| {
-                let mut acc = x;
-                for _ in 0..32 {
-                    acc = black_box(acc) * black_box(x);
-                }
-                black_box(acc);
-            },
-        ),
-        run_dudect_pool(
-            "secp512k1::field::invert (small vs rand)",
-            med_trials,
-            303,
-            &fe512_small,
-            &fe512_qr,
-            |x| {
-                black_box(x.invert());
-            },
-        ),
-        run_dudect_pool(
-            "secp512k1::field::sqrt (QR vs QNR)",
-            med_trials,
-            304,
-            &fe512_qr,
-            &fe512_qnr,
-            |x| {
-                black_box(x.sqrt());
-            },
-        ),
-        run_dudect_pool(
-            "secp512k1::scalar::from_repr (x32 <n vs >=n)",
-            fast_trials,
-            305,
-            &bytes512_valid,
-            &bytes512_invalid,
-            |mut raw| {
-                for i in 0..32u8 {
-                    raw[63] = raw[63].wrapping_add(i);
-                    black_box(secp512k1::Scalar::from_repr(black_box(raw.into())));
-                }
-            },
-        ),
-        run_dudect_pool(
-            "secp512k1::scalar::invert (small vs rand)",
-            med_trials,
-            306,
-            &sc512_small,
-            &sc512_rand,
-            |k| {
-                black_box(Field::invert(&k));
-            },
-        ),
-        run_dudect_pool(
-            "secp512k1::split_scalar_glv (x16, small vs rand)",
-            fast_trials,
-            307,
-            &sc512_small,
-            &sc512_rand,
-            |k| {
-                for _ in 0..16 {
-                    black_box(secp512k1::split_scalar_glv(black_box(&k)));
-                }
-            },
-        ),
-        run_dudect_pool(
-            "secp512k1::split_scalar_glv (x16, pos vs neg)",
-            fast_trials,
-            308,
-            &sc512_pos_digits,
-            &sc512_neg_digits,
-            |k| {
-                for _ in 0..16 {
-                    black_box(secp512k1::split_scalar_glv(black_box(&k)));
-                }
-            },
-        ),
-        run_dudect_pool(
-            "secp512k1::mul_base_ct (small vs rand)",
-            ec_trials,
-            309,
-            &sc512_small,
-            &sc512_rand,
-            |k| {
-                black_box(secp512k1::mul_base_ct(&k));
-            },
-        ),
-        run_dudect_pool(
-            "secp512k1::mul_base_ct (pos vs neg digits)",
-            ec_trials,
-            310,
-            &sc512_pos_digits,
-            &sc512_neg_digits,
-            |k| {
-                black_box(secp512k1::mul_base_ct(&k));
-            },
-        ),
-        run_dudect_pool(
-            "secp512k1::mul_ct (small vs rand)",
-            ec_trials,
-            311,
-            &sc512_small,
-            &sc512_rand,
-            |k| {
-                black_box(secp512k1::mul_ct(black_box(&pt512), &k));
-            },
-        ),
-        // Protocol constant-time checks (Schnorr keygen/sign, ECDH, ElligatorSwift decode)
-        run_dudect_pool(
-            "secp384k1::schnorr::keygen (even vs odd y)",
-            ec_trials,
-            401,
-            &sk384_even_y,
-            &sk384_odd_y,
-            |skb| {
-                let _ = black_box(secp384k1::schnorr::SigningKey::from_bytes(&skb));
-            },
-        ),
-        run_dudect_pool(
-            "secp384k1::schnorr::sign (small vs rand sk)",
-            ec_trials,
-            402,
-            &nz384_small,
-            &nz384_rand,
-            |nz| {
-                let sk = secp384k1::schnorr::SigningKey::from(nz);
-                let _ = black_box(
-                    sk.sign_with_aux(black_box(b"dudect schnorr msg"), black_box(&aux384_fixed)),
-                );
-            },
-        ),
-        run_dudect_pool(
-            "secp384k1::ecdh::diffie_hellman (small vs rand)",
-            ec_trials,
-            403,
-            &nz384_small,
-            &nz384_rand,
-            |nz| {
-                black_box(secp384k1::ecdh::diffie_hellman(&nz, black_box(&pt384_aff)));
-            },
-        ),
-        run_dudect_pool(
-            "secp384k1::ellswift::decode (case0 vs case2)",
-            ec_trials,
-            404,
-            &ell384_case0,
-            &ell384_case2,
-            |ell| {
-                black_box(ell.decode_xonly());
-            },
-        ),
-        run_dudect_pool(
-            "secp512k1::schnorr::keygen (even vs odd y)",
-            ec_trials,
-            405,
-            &sk512_even_y,
-            &sk512_odd_y,
-            |skb| {
-                let _ = black_box(secp512k1::schnorr::SigningKey::from_bytes(&skb));
-            },
-        ),
-        run_dudect_pool(
-            "secp512k1::schnorr::sign (small vs rand sk)",
-            ec_trials,
-            406,
-            &nz512_small,
-            &nz512_rand,
-            |nz| {
-                let sk = secp512k1::schnorr::SigningKey::from(nz);
-                let _ = black_box(
-                    sk.sign_with_aux(black_box(b"dudect schnorr msg"), black_box(&aux512_fixed)),
-                );
-            },
-        ),
-        run_dudect_pool(
-            "secp512k1::ecdh::diffie_hellman (small vs rand)",
-            ec_trials,
-            407,
-            &nz512_small,
-            &nz512_rand,
-            |nz| {
-                black_box(secp512k1::ecdh::diffie_hellman(&nz, black_box(&pt512_aff)));
-            },
-        ),
-    ];
-    ct_results.extend(protocols384(ec_trials, 410, &nz384_small, &nz384_rand));
-    ct_results.extend(protocols512(ec_trials, 420, &nz512_small, &nz512_rand));
 
     let mut warn_count = 0usize;
     for res in &ct_results {
@@ -1091,8 +1154,10 @@ fn main() {
         std::process::exit(2);
     }
     println!(
-        "Summary (backend = {}): 2/2 positive vartime controls leaked as expected; {}/{} CT checks <= {T_THRESHOLD_PASS:.1} ({} warnings).",
+        "Summary (backend = {}): {}/{} positive vartime controls leaked as expected; {}/{} CT checks <= {T_THRESHOLD_PASS:.1} ({} warnings).",
         active_backend(),
+        controls.len(),
+        controls.len(),
         ct_results.len() - warn_count,
         ct_results.len(),
         warn_count

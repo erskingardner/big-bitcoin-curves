@@ -174,7 +174,8 @@ pub mod ecdh {
     crate::ecdh_ops::impl_ecdh!(
         hasher: sha2::Sha512,
         field_bytes_len: 64,
-        compressed_len: 65
+        compressed_len: 65,
+        kdf_spec_status: "upstream-verified-c (SHA-512(encode_compressed(d * P)))"
     );
 }
 
@@ -186,6 +187,8 @@ pub mod schnorr {
         hasher: sha2::Sha512,
         field_bytes_len: 64,
         sig_bytes_len: 128,
+        spec_status: "upstream-verified (github.com/callebtc/libsecp512k1)",
+        nil_aux_rule: "zero-masked (aux_rand = 0x00^64 when aux == None/NULL, matching secp512k1_nonce_function_bip340)",
         aux_tag: "BIP0340-512/aux",
         nonce_tag: "BIP0340-512/nonce",
         challenge_tag: "BIP0340-512/challenge",
@@ -219,6 +222,7 @@ pub mod ellswift {
         hasher: sha2::Sha512,
         field_bytes_len: 64,
         ellswift_bytes_len: 128,
+        hash_tags_status: "upstream-verified XDH tag (bip324_ellswift_xonly_ecdh_512 in callebtc/libsecp512k1); create PRNG implementation-defined per BIP-324",
         create_tag: "secp512k1_ellswift_create",
         xdh_tag: "bip324_ellswift_xonly_ecdh_512"
     );
@@ -233,6 +237,8 @@ pub mod musig2 {
         field_bytes_len: 64,
         compressed_len: 65,
         pubnonce_len: 130,
+        agg_sig_status: "upstream-verified (verifies under callebtc/libsecp512k1 secp512k1_schnorrsig_verify)",
+        internal_tags_status: "upstream-verified (KeyAgg-512 / MuSig-512 tags in callebtc/libsecp512k1)",
         keyagg_list_tag: "KeyAgg-512 list",
         keyagg_coeff_tag: "KeyAgg-512 coefficient",
         aux_tag: "MuSig-512/aux",

@@ -450,6 +450,37 @@ macro_rules! verify_protocol_vectors {
         let json: &str = $json;
         assert!(json.contains("\"schema\": \"finneycurves-protocols-v1\""));
 
+        // Contract: every curve's exported protocol provenance/status and domain-separation tag
+        // constants must match the committed `domain_tags_and_status` header for that curve.
+        for (key, expected) in [
+            ("schnorr_status", $m::schnorr::SPEC_STATUS),
+            ("schnorr_aux_tag", $m::schnorr::AUX_TAG),
+            ("schnorr_nonce_tag", $m::schnorr::NONCE_TAG),
+            ("schnorr_challenge_tag", $m::schnorr::CHALLENGE_TAG),
+            ("schnorr_nil_aux_rule", $m::schnorr::NIL_AUX_RULE),
+            ("ecdh_kdf_status", $m::ecdh::KDF_SPEC_STATUS),
+            ("ellswift_codec_status", $m::ellswift::CODEC_SPEC_STATUS),
+            ("ellswift_hash_tags_status", $m::ellswift::HASH_TAGS_STATUS),
+            ("ellswift_create_tag_draft", $m::ellswift::CREATE_TAG_DRAFT),
+            ("ellswift_xdh_tag_draft", $m::ellswift::XDH_TAG),
+            ("musig2_final_sig_status", $m::musig2::AGG_SIG_STATUS),
+            (
+                "musig2_internal_tags_status",
+                $m::musig2::INTERNAL_TAGS_STATUS,
+            ),
+            ("musig2_keyagg_list_tag_draft", $m::musig2::KEYAGG_LIST_TAG),
+            (
+                "musig2_keyagg_coeff_tag_draft",
+                $m::musig2::KEYAGG_COEFF_TAG,
+            ),
+            ("musig2_aux_tag_draft", $m::musig2::AUX_TAG),
+            ("musig2_nonce_tag_draft", $m::musig2::NONCE_TAG),
+            ("musig2_det_nonce_tag_draft", $m::musig2::DET_NONCE_TAG),
+            ("musig2_noncecoef_tag_draft", $m::musig2::NONCECOEF_TAG),
+        ] {
+            assert_eq!(get_str(json, key), expected, "header mismatch on {key}");
+        }
+
         let mut total = 0usize;
 
         for rec in section_records(json, "schnorr_sign_verify") {

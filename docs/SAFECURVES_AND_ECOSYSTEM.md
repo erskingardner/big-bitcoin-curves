@@ -14,6 +14,8 @@ This document provides an objective, primary-source comparison across the larger
 
 Scoring `secp256k1`, **`secp384k1` / `secp512k1`**, **Finney-384 / Finney-512**, **NIST P-521**, and **Ed448-Goldilocks** against all 11 criteria on `safecurves.cr.yp.to` shows an important mathematical fact: **`secp384k1` / `secp512k1` and Finney-384 / Finney-512 achieve the exact same Pass/Fail result on every single SafeCurves criterion.**
 
+*(Note on `twist` vs `ladder`: SafeCurves' [`twist` criterion](https://safecurves.cr.yp.to/twist.html) requires combined small-subgroup/twist attacks on an `x`-only ladder to still cost $\ge 2^{100}$; `NIST P-521` passes because its quadratic twist order factors as $5 \times 7 \times 69697531 \times 635884237 \times q_{461}$, leaving an $\approx 2^{230.1}$ rho/kangaroo search space, distinct from the separate single-coordinate [`ladder` criterion](https://safecurves.cr.yp.to/ladder.html) which all four Weierstrass families fail. Both `secp384k1` / `secp512k1` and `Finney-384` / `Finney-512` go further by pinning the prime-order $j = 0$ theoretical optimum of twist cofactor $3$.)*
+
 | # | SafeCurves Criterion | `secp256k1` | **`secp384k1` / `secp512k1`** | **Finney-384 / Finney-512** | `NIST P-521` | `Ed448-Goldilocks` (`Decaf448`) |
 |---|---|---|---|---|---|---|
 | 1 | **Fields / Equation / Base** | Pass | **Pass** | **Pass** | Pass | Pass |
@@ -21,7 +23,7 @@ Scoring `secp256k1`, **`secp384k1` / `secp512k1`**, **Finney-384 / Finney-512**,
 | 3 | **Pollard's rho** ($\ge 2^{100}$, `rho`) | Pass ($2^{127.8}$) | **Pass** ($2^{190.7}$ / $2^{254.7}$) | **Pass** ($2^{190.7}$ / $2^{254.7}$) | Pass ($2^{259.3}$) | Pass ($2^{222.8}$) |
 | 4 | **Transfers / MOV** ($\ge (\ell-1)/100$, $\ell \ne p$) | Pass | **Pass** | **Pass** | Pass | Pass |
 | 5 | **Rigidity** (`rigid`) | *"somewhat rigid"* | **Pass — Fully rigid** | **Pass — Fully rigid** | *"manipulatable"* (hashed seed) | **Pass — Fully rigid** |
-| 6 | **Twist security** (`twist`) | Pass ($2^{109.5}$, composite twist) | **Pass — Optimal** ($3 \times \text{prime}$, $2^{189.9}$ / $2^{253.9}$) | **Pass — Optimal** ($3 \times \text{prime}$, $2^{189.9}$ / $2^{253.9}$) | **FAIL** on joint/invalid-curve ladders (cofactor $> 1$ twist) | **Pass** |
+| 6 | **Twist security** (`twist`) | Pass ($2^{109.5}$, composite twist) | **Pass — Optimal** ($3 \times \text{prime}$, $2^{189.9}$ / $2^{253.9}$) | **Pass — Optimal** ($3 \times \text{prime}$, $2^{189.9}$ / $2^{253.9}$) | Pass ($\approx 2^{230.1}$, composite twist) | **Pass** |
 | 7 | **CM discriminant** ($\|D\| > 2^{100}$, `disc`) | **FAIL** ($D = -3$) | **FAIL** ($D = -3$) | **FAIL** ($D = -3$) | **Pass** ($\|D\| > 2^{515}$) | **Pass** ($\|D\| > 2^{443}$) |
 | 8 | **Single-coord $(X:Z)$ ladder** (`ladder`) | **FAIL** | **FAIL** | **FAIL** | **FAIL** | **Pass** |
 | 9 | **Completeness** (Edwards form, `complete`) | **FAIL** *(mitigated by RCB 2016)* | **FAIL** *(mitigated by RCB 2016)* | **FAIL** *(mitigated by RCB 2016)* | **FAIL** *(mitigated by RCB 2016)* | **Pass** |

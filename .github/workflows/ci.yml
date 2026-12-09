@@ -105,17 +105,21 @@ jobs:
         run: |
           cargo doc --locked --no-deps
           cargo doc --locked --features finney --no-deps
-      - name: Bare-metal 64-bit no_std (aarch64-unknown-none) on every backend
+      - name: Bare-metal 64-bit no_std (aarch64-unknown-none) on every backend (default and --features finney)
         run: |
-          cargo check --locked --features finney --target aarch64-unknown-none
-          RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo check --locked --features finney --target aarch64-unknown-none
-          RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo check --locked --features finney --target aarch64-unknown-none
-      - name: 32-bit ARM Cortex-M & WebAssembly (default = bigint, and explicit solinas)
+          for flags in "" "--features=finney"; do
+            cargo check --locked $flags --target aarch64-unknown-none
+            RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo check --locked $flags --target aarch64-unknown-none
+            RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo check --locked $flags --target aarch64-unknown-none
+          done
+      - name: 32-bit ARM Cortex-M & WebAssembly (default = bigint, and explicit solinas; default and --features finney)
         run: |
-          cargo check --locked --features finney --target thumbv7em-none-eabihf
-          cargo check --locked --features finney --target wasm32-unknown-unknown
-          RUSTFLAGS='--cfg finneycurves_backend="solinas"' cargo check --locked --features finney --target thumbv7em-none-eabihf
-          RUSTFLAGS='--cfg finneycurves_backend="solinas"' cargo check --locked --features finney --target wasm32-unknown-unknown
+          for flags in "" "--features=finney"; do
+            cargo check --locked $flags --target thumbv7em-none-eabihf
+            cargo check --locked $flags --target wasm32-unknown-unknown
+            RUSTFLAGS='--cfg finneycurves_backend="solinas"' cargo check --locked $flags --target thumbv7em-none-eabihf
+            RUSTFLAGS='--cfg finneycurves_backend="solinas"' cargo check --locked $flags --target wasm32-unknown-unknown
+          done
 
   wasm-tests:
     name: 32-bit Wasm tests and vectors (${{ matrix.backend }})
@@ -200,7 +204,7 @@ jobs:
       - name: Empirical timing check (dudect, ${{ matrix.os == 'ubuntu-latest' && 'report only' || 'strict' }}, re-measured on outliers)
         run: |
           grep -m1 'model name' /proc/cpuinfo 2>/dev/null || sysctl -n machdep.cpu.brand_string || true
-          cargo run --locked --release --example ct_dudect -- \
+          cargo run --locked --release --features finney --example ct_dudect -- \
             --enable-dit --scale 4 --retries 2 ${{ matrix.os != 'ubuntu-latest' && '--strict' || '' }}
 
   constant-time:

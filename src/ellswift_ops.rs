@@ -3,29 +3,31 @@
 //! `SHA-384`) and [`crate::secp512k1::ellswift`] (`128`-byte pubkeys, `SHA-512`), plus
 //! `finney384` / `finney512` under `--features finney`.
 //!
-//! # Mathematical Preconditions (Both Curves Satisfy Identically to `secp256k1`)
+//! # Mathematical Preconditions
 //!
-//! Shallue–van de Woestijne / SwiftEC encoding on `y^2 = x^3 + 7` requires `a = 0`, `p == 1 (mod 3)`,
+//! Shallue–van de Woestijne / SwiftEC encoding on `y^2 = x^3 + b` requires `a = 0`, `p == 1 (mod 3)`,
 //! and `p == 3 (mod 4)` (`p == 7 mod 12`), with `MINUS_3_SQRT = (-3)^((p + 1) / 4) mod p`. Both
-//! Finney-384 (`p = 2^384 - 225,114,369 == 7 mod 12`) and Finney-512 (`p = 2^512 - 314,258,493 == 7 mod 12`)
-//! satisfy all preconditions out of the box.
+//! `secp384k1` (`b = 10`, `p = 2^384 - 25,454,517`) and `secp512k1` (`b = 3`, `p = 2^512 - 115,401,765`),
+//! as well as `finney384` and `finney512` (`b = 7`), satisfy `p == 7 (mod 12)` out of the box.
 //!
 //! # Interoperability & Specification Status
 //!
-//! - **Core `XSwiftEC` decoding ([`EllSwiftPubKey::decode_xonly`], [`EllSwiftPubKey::decode_point`])
-//!   and 8-case `XSwiftECInv` ([`xswiftec_inv`]):** **Tag-free pure `F_p` BIP-324 algebra** (any
-//!   implementation following BIP-324 with `MINUS_3_SQRT = (-3)^((p+1)/4) mod p` produces identical
-//!   results; raw ECDH point x-coordinates are **upstream-verified** against `roasbeef/finneycurves`).
-//! - **Deterministic encoding PRNG tag ([`CREATE_TAG_DRAFT`]) and BIP-324 v2 XDH tag
-//!   ([`XDH_TAG_DRAFT`]):** **Draft (`finneycurves-rs`)** — upstream `roasbeef/finneycurves` does
-//!   not implement ElligatorSwift yet; a Go implementation must use these exact tag strings (or pass
-//!   a custom tag via [`bip324_ecdh_xonly_with_tag`]) to match deterministic encoding and XDH outputs.
+//! - **Core `XSwiftEC` decoding (`EllSwiftPubKey::decode_xonly`, `EllSwiftPubKey::decode_point`)
+//!   and 8-case `XSwiftECInv` (`xswiftec_inv`):** **Tag-free pure `F_p` BIP-324 algebra**
+//!   (`MINUS_3_SQRT = (-3)^((p+1)/4) mod p`), verified live against `callebtc/secp384k1` and
+//!   `callebtc/libsecp512k1` on the default curves.
+//! - **BIP-324 v2 XDH tag (`XDH_TAG`) and deterministic encoding PRNG tag (`CREATE_TAG_DRAFT`):**
+//!   On `secp384k1` and `secp512k1`, `XDH_TAG` is the upstream C tag
+//!   (`"bip324_ellswift_xonly_ecdh_384"` / `"bip324_ellswift_xonly_ecdh_512"`), while BIP-324 leaves
+//!   rejection-sampling PRNG derivation implementation-defined (`CREATE_TAG_DRAFT`). On `finney384`
+//!   and `finney512`, both tags are draft conventions (see each curve's `HASH_TAGS_STATUS`).
 
 macro_rules! impl_ellswift {
     (
         hasher: $hasher:ty,
         field_bytes_len: $field_len:expr,
         ellswift_bytes_len: $ell_len:expr,
+        hash_tags_status: $hash_tags_status:expr,
         create_tag: $create_tag:expr,
         xdh_tag: $xdh_tag:expr
     ) => {
@@ -43,20 +45,22 @@ macro_rules! impl_ellswift {
 
         /// Status of the core tag-free BIP-324 `XSwiftEC` / `XSwiftECInv` algebraic codec.
         pub const CODEC_SPEC_STATUS: &str =
-            "pure-algebraic-bip324 (tag-free; raw ECDH point math upstream-verified)";
+            "pure-algebraic-bip324 (tag-free; MINUS_3_SQRT = (-3)^((p+1)/4) mod p)";
 
-        /// Status of [`CREATE_TAG_DRAFT`] and [`XDH_TAG_DRAFT`] (**draft `finneycurves-rs`**).
-        pub const HASH_TAGS_STATUS: &str = "draft-finneycurves-rs";
+        /// Provenance and interoperability status of [`XDH_TAG`] and [`CREATE_TAG_DRAFT`].
+        pub const HASH_TAGS_STATUS: &str = $hash_tags_status;
 
-        /// Draft tagged-hash domain string used by deterministic ElligatorSwift encoding PRNG
-        /// (`"secp384k1/ellswift/create"` or `"secp512k1/ellswift/create"`).
+        /// Tagged-hash domain string used by this crate's deterministic ElligatorSwift encoding
+        /// PRNG (BIP-324 leaves encoding randomness derivation implementation-defined).
         pub const CREATE_TAG_DRAFT: &str = $create_tag;
 
-        /// Draft tagged-hash domain string used by directional BIP-324 v2 x-only ECDH
-        /// (`"secp384k1/ellswift/xdh"` or `"secp512k1/ellswift/xdh"`).
-        pub const XDH_TAG_DRAFT: &str = $xdh_tag;
+        /// Tagged-hash domain string used by directional BIP-324 v2 x-only ECDH (see [`HASH_TAGS_STATUS`]).
+        pub const XDH_TAG: &str = $xdh_tag;
 
-        /// Serialized ElligatorSwift public-key length (`96` bytes on Finney-384; `128` bytes on Finney-512).
+        /// Alias for [`XDH_TAG`].
+        pub const XDH_TAG_DRAFT: &str = XDH_TAG;
+
+        /// Serialized ElligatorSwift public-key length (`96` bytes for 384-bit; `128` bytes for 512-bit).
         pub const BYTE_SIZE: usize = $ell_len;
 
         const HALF: FieldElement = FieldElement::ONE.double().const_invert();
@@ -88,7 +92,7 @@ macro_rules! impl_ellswift {
         }
 
         /// BIP-324 `XSwiftEC(u, t)` executed in **constant time**, returning `(x, even_y)` on
-        /// `y^2 = x^3 + 7`.
+        /// `y^2 = x^3 + b`.
         #[must_use]
         fn xswiftec_ct(mut u: FieldElement, mut t: FieldElement) -> (FieldElement, FieldElement) {
             u = FieldElement::conditional_select(&u, &FieldElement::ONE, u.is_zero());
@@ -190,7 +194,7 @@ macro_rules! impl_ellswift {
         pub struct EllSwiftPubKey([u8; $ell_len]);
 
         impl EllSwiftPubKey {
-            /// Encoded byte length (`96` on Finney-384; `128` on Finney-512).
+            /// Encoded byte length (`96` for 384-bit curves; `128` for 512-bit curves).
             pub const BYTE_SIZE: usize = $ell_len;
 
             /// Wrap an existing `u || t` byte array (all `2^(8 * BYTE_SIZE)` byte arrays are valid).
@@ -425,8 +429,8 @@ macro_rules! impl_ellswift {
             out
         }
 
-        /// Compute the directional BIP-324 v2 transport shared secret using [`XDH_TAG_DRAFT`]
-        /// (`"secp384k1/ellswift/xdh"` or `"secp512k1/ellswift/xdh"` — **draft `finneycurves-rs`**).
+        /// Compute the directional BIP-324 v2 transport shared secret using [`XDH_TAG`]
+        /// (interoperability status: [`HASH_TAGS_STATUS`]).
         #[inline]
         #[must_use]
         pub fn bip324_ecdh_xonly(
@@ -435,7 +439,7 @@ macro_rules! impl_ellswift {
             secret: &NonZeroScalar,
             initiating: bool,
         ) -> [u8; $field_len] {
-            bip324_ecdh_xonly_with_tag(theirs, ours, secret, initiating, XDH_TAG_DRAFT.as_bytes())
+            bip324_ecdh_xonly_with_tag(theirs, ours, secret, initiating, XDH_TAG.as_bytes())
         }
     };
 }

@@ -172,7 +172,8 @@ pub mod ecdh {
     crate::ecdh_ops::impl_ecdh!(
         hasher: sha2::Sha384,
         field_bytes_len: 48,
-        compressed_len: 49
+        compressed_len: 49,
+        kdf_spec_status: "draft-finneycurves-rs (SHA-384(encode_compressed(d * P)))"
     );
 }
 
@@ -184,6 +185,8 @@ pub mod schnorr {
         hasher: sha2::Sha384,
         field_bytes_len: 48,
         sig_bytes_len: 96,
+        spec_status: "upstream-verified (github.com/roasbeef/finneycurves)",
+        nil_aux_rule: "zero-masked (aux_rand = 0x00^field_bytes, matching Go Sign(msg, nil))",
         aux_tag: "secp384k1/aux",
         nonce_tag: "secp384k1/nonce",
         challenge_tag: "secp384k1/challenge",
@@ -217,6 +220,7 @@ pub mod ellswift {
         hasher: sha2::Sha384,
         field_bytes_len: 48,
         ellswift_bytes_len: 96,
+        hash_tags_status: "draft-finneycurves-rs (must match on Go side for deterministic create & BIP-324 XDH)",
         create_tag: "secp384k1/ellswift/create",
         xdh_tag: "secp384k1/ellswift/xdh"
     );
@@ -231,6 +235,8 @@ pub mod musig2 {
         field_bytes_len: 48,
         compressed_len: 49,
         pubnonce_len: 98,
+        agg_sig_status: "upstream-verified (reuses schnorr_challenge_tag; verifies under Go PublicKey.Verify)",
+        internal_tags_status: "draft-finneycurves-rs (must match on Go side for KeyAgg, NonceGen, and Session)",
         keyagg_list_tag: "secp384k1/MuSig2/KeyAgg list",
         keyagg_coeff_tag: "secp384k1/MuSig2/KeyAgg coefficient",
         aux_tag: "secp384k1/MuSig2/aux",
