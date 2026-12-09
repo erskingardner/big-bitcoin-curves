@@ -647,6 +647,192 @@ fn point_encoding_roundtrips_and_mandatory_validation_rejections() {
     }
 }
 
+/// The generic RustCrypto SEC 1 parsers (`AffinePoint::from_sec1_point`,
+/// `PublicKey::from_sec1_bytes`) accept several encodings of the same point. That behaviour
+/// comes from `primeorder` / `sec1` and cannot be narrowed from this crate, so the exact
+/// accepted set is pinned here: a dependency upgrade that widens it fails this test. The
+/// strict fixed-width decoder used by every protocol in this crate accepts `0x02` / `0x03` only.
+macro_rules! sec1_acceptance_test {
+    ($name:ident, $m:ident, $len:literal, $p_hex:expr) => {
+        #[test]
+        fn $name() {
+            use finneycurves::$m::{
+                AffinePoint, GENERATOR, PublicKey, Sec1Point, decode_compressed,
+            };
+            const N: usize = $len;
+
+            // The three ways an encoded point can enter the library.
+            let parse_point = |bytes: &[u8]| -> Option<AffinePoint> {
+                let encoded = Sec1Point::from_bytes(bytes).ok()?;
+                AffinePoint::from_sec1_point(&encoded).into_option()
+            };
+            let parse_key = |bytes: &[u8]| -> Option<AffinePoint> {
+                PublicKey::from_sec1_bytes(bytes)
+                    .ok()
+                    .map(|key| *key.as_affine())
+            };
+            let parse_strict = |bytes: &[u8]| -> Option<AffinePoint> {
+                let fixed = <&[u8; N + 1]>::try_from(bytes).ok()?;
+                decode_compressed(fixed).into_option()
+            };
+            let cat = |tag: u8, parts: &[&[u8]]| -> Vec<u8> {
+                let mut out = vec![tag];
+                for part in parts {
+                    out.extend_from_slice(part);
+                }
+                out
+            };
+
+            let p = parse_hex($p_hex);
+            let g = GENERATOR;
+            let id = AffinePoint::IDENTITY;
+            let (x, y, neg_y) = (g.x(), g.y(), (-g).y());
+            let (x, y, neg_y) = (x.as_slice(), y.as_slice(), neg_y.as_slice());
+            let g_tag = 0x02 + u8::from(bool::from(g.y_is_odd()));
+            let neg_g_tag = g_tag ^ 1;
+            // SEC 1 "compact" form (tag 0x05) denotes the point whose `y` is the smaller of
+            // `y` and `p - y`, so it names exactly one of `G` and `-G`.
+            let compact = if y < neg_y { g } else { -g };
+
+            // (encoding, generic point parser, generic key parser, strict decoder)
+            type Case<'a> = (
+                &'a str,
+                Vec<u8>,
+                Option<AffinePoint>,
+                Option<AffinePoint>,
+                Option<AffinePoint>,
+            );
+            let accepted: Vec<Case<'_>> = vec![
+                ("identity", vec![0x00], Some(id), None, None),
+                ("compressed G", cat(g_tag, &[x]), Some(g), Some(g), Some(g)),
+                (
+                    "compressed -G",
+                    cat(neg_g_tag, &[x]),
+                    Some(-g),
+                    Some(-g),
+                    Some(-g),
+                ),
+                ("uncompressed G", cat(0x04, &[x, y]), Some(g), Some(g), None),
+                (
+                    "uncompressed -G",
+                    cat(0x04, &[x, neg_y]),
+                    Some(-g),
+                    Some(-g),
+                    None,
+                ),
+                (
+                    "compact",
+                    cat(0x05, &[x]),
+                    Some(compact),
+                    Some(compact),
+                    None,
+                ),
+            ];
+            for (what, bytes, point, key, strict) in &accepted {
+                assert_eq!(
+                    parse_point(bytes),
+                    *point,
+                    "{what}: AffinePoint::from_sec1_point"
+                );
+                assert_eq!(parse_key(bytes), *key, "{what}: PublicKey::from_sec1_bytes");
+                assert_eq!(parse_strict(bytes), *strict, "{what}: decode_compressed");
+            }
+
+            // `x + p` would alias `Gx` if a parser reduced instead of rejecting.
+            let x_alias = big_to_be::<N>(&(BigUint::from_bytes_be(x) + &p));
+            let all_ones = [0xffu8; N];
+            let zero = [0u8; N];
+            let mut y_plus_one = y.to_vec();
+            y_plus_one[N - 1] ^= 1;
+            // Smallest `x` on the quadratic twist: `x^3 + 7` is a non-residue.
+            let twist_x = (2u32..)
+                .map(BigUint::from)
+                .find(|cx| mod_sqrt_3mod4(&((cx * cx * cx + 7u32) % &p), &p).is_none())
+                .map(|cx| big_to_be::<N>(&cx))
+                .unwrap();
+
+            let mut rejected: Vec<(&str, Vec<u8>)> = vec![
+                ("empty input", vec![]),
+                ("identity with a trailing byte", vec![0x00, 0x00]),
+                ("identity tag at compressed length", cat(0x00, &[x])),
+                ("hybrid even (0x06)", cat(0x06, &[x, y])),
+                ("hybrid odd (0x07)", cat(0x07, &[x, y])),
+                ("hybrid even (0x06), -G", cat(0x06, &[x, neg_y])),
+                ("hybrid odd (0x07), -G", cat(0x07, &[x, neg_y])),
+                ("tag 0x01", cat(0x01, &[x])),
+                ("tag 0x08", cat(0x08, &[x])),
+                ("tag 0xff", cat(0xff, &[x])),
+                ("compressed tag at uncompressed length", cat(g_tag, &[x, y])),
+                ("uncompressed tag at compressed length", cat(0x04, &[x])),
+                ("compact tag at uncompressed length", cat(0x05, &[x, y])),
+                ("compressed, one byte short", cat(g_tag, &[&x[1..]])),
+                ("compressed, one byte long", cat(g_tag, &[x, &[0]])),
+                ("uncompressed, one byte short", cat(0x04, &[x, &y[1..]])),
+                ("uncompressed, one byte long", cat(0x04, &[x, y, &[0]])),
+                ("uncompressed, y off by one", cat(0x04, &[x, &y_plus_one])),
+                ("uncompressed (0, 0)", cat(0x04, &[&zero, &zero])),
+                ("uncompressed, y = 2^k - 1", cat(0x04, &[x, &all_ones])),
+                ("compressed, x = Gx + p", cat(g_tag, &[&x_alias])),
+                (
+                    "compressed, x = Gx + p, other parity",
+                    cat(neg_g_tag, &[&x_alias]),
+                ),
+                ("compact, x = Gx + p", cat(0x05, &[&x_alias])),
+                ("uncompressed, x = Gx + p", cat(0x04, &[&x_alias, y])),
+                ("compressed, x = 2^k - 1", cat(0x02, &[&all_ones])),
+                ("compact, x = 2^k - 1", cat(0x05, &[&all_ones])),
+                ("compressed even, x on the twist", cat(0x02, &[&twist_x])),
+                ("compressed odd, x on the twist", cat(0x03, &[&twist_x])),
+                ("compact, x on the twist", cat(0x05, &[&twist_x])),
+            ];
+            // Every other tag byte is rejected at every length a parser could accept.
+            for tag in 0u8..=255 {
+                if !matches!(tag, 0x00 | 0x02..=0x05) {
+                    rejected.push(("unassigned tag, compressed length", cat(tag, &[x])));
+                    rejected.push(("unassigned tag, uncompressed length", cat(tag, &[x, y])));
+                }
+            }
+            for (what, bytes) in &rejected {
+                assert_eq!(
+                    parse_point(bytes),
+                    None,
+                    "{what}: AffinePoint::from_sec1_point"
+                );
+                assert_eq!(parse_key(bytes), None, "{what}: PublicKey::from_sec1_bytes");
+                assert_eq!(parse_strict(bytes), None, "{what}: decode_compressed");
+            }
+
+            // Summary of the table above, as counts: the generic key parser has three byte
+            // strings for the compact-form point and two for its negation; the strict decoder
+            // has exactly one per point.
+            let encodings_of =
+                |target: AffinePoint, parser: &dyn Fn(&[u8]) -> Option<AffinePoint>| {
+                    accepted
+                        .iter()
+                        .filter(|case| parser(&case.1) == Some(target))
+                        .count()
+                };
+            assert_eq!(encodings_of(compact, &parse_key), 3);
+            assert_eq!(encodings_of(-compact, &parse_key), 2);
+            assert_eq!(encodings_of(g, &parse_strict), 1);
+            assert_eq!(encodings_of(-g, &parse_strict), 1);
+        }
+    };
+}
+
+sec1_acceptance_test!(
+    finney384_generic_sec1_parsers_accept_exactly_the_pinned_encodings,
+    finney384,
+    48,
+    FINNEY_384_PARAMS.p_hex
+);
+sec1_acceptance_test!(
+    finney512_generic_sec1_parsers_accept_exactly_the_pinned_encodings,
+    finney512,
+    64,
+    FINNEY_512_PARAMS.p_hex
+);
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 

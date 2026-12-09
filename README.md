@@ -7,9 +7,12 @@ Independent, pure-Rust (`#![no_std]`, `#![forbid(unsafe_code)]`, zero heap alloc
 
 > **Experimental Cryptography Warning**
 >
-> - **Not standardized:** Neither Finney-384 nor Finney-512 is a SECG curve, and neither has received formal third-party cryptographic review. Like all elliptic curves, both fall to Shor's algorithm on a cryptographically relevant quantum computer. **Do not use with real funds or production keys.**
+> - **Not standardized, not audited:** Neither Finney-384 nor Finney-512 is a SECG curve, and neither the curves, this implementation, nor the versions of the cryptographic dependencies it pins have received third-party review (`cargo vet` passes through exemptions; see [`docs/DECISIONS.md`](docs/DECISIONS.md)). Like all elliptic curves, both fall to Shor's algorithm on a cryptographically relevant quantum computer. **Do not use with real funds or production keys.**
 > - **Mandatory point validation:** Curves of `j`-invariant `0` (`y² = x³ + b`) over `p ≡ 1 (mod 3)` admit six twist isomorphism classes, several of which contain small prime factors. Because `b` does not appear in short-Weierstrass Jacobian doubling, **every untrusted encoded point must be validated on-curve** via `decode_compressed`, `decode_xonly`, or `AffinePoint::from_sec1_point` to prevent invalid-curve attacks.
-> - **Constant-time hardware note (Apple Silicon `FEAT_DIT`):** Compiled ARM64 machine code has `0` secret-dependent branches and passes **28/28** empirical [`dudect`](docs/CONSTANT_TIME.md) timing checks (`max |t| ≤ 3.22`, threshold `4.50`) on Apple M4 Max when ARMv8.4-A Data Independent Timing (`PSTATE.DIT = 1`) is enabled. Callers executing secret-key operations on Apple M3/M4+ CPUs should enable `PSTATE.DIT = 1` at their application boundary to disable silicon zero-operand multiplier shortcuts (see [`docs/CONSTANT_TIME.md`](docs/CONSTANT_TIME.md)).
+> - **One key, one encoding, with the strict decoders only:** `decode_compressed` and `decode_xonly` accept exactly one byte string per point, and every protocol in this crate reads keys through them. The generic RustCrypto parsers (`AffinePoint::from_sec1_point`, `PublicKey::from_sec1_bytes`) validate the same way but also accept the uncompressed and compact SEC 1 forms, and at the `AffinePoint` level the identity. Do not hash, sign, compare or deduplicate bytes that were only checked by those parsers; re-encode the point first.
+> - **Signing does not verify its own output:** like libsecp256k1, the signing functions (`SigningKey::sign*`, MuSig2 `Session::sign`) return the signature without checking it. Where fault attacks are in scope, use `SigningKey::sign_with_aux_verified` and `Session::sign_verified`.
+> - **Constant-time evidence and its limits:** two automated checks gate CI on every field backend. [`scripts/ctgrind.sh`](scripts/ctgrind.sh) runs the secret-handling code under Valgrind memcheck with the secrets marked undefined (the technique of libsecp256k1's `ctime_tests`): **194 checks, no secret-dependent branch or memory index**, in `x86_64` and `aarch64` builds. [`examples/ct_dudect.rs`](examples/ct_dudect.rs) measures execution time statistically: **28/28** checks within the threshold on Apple M4 Max with ARMv8.4-A Data Independent Timing enabled (`PSTATE.DIT = 1`). Neither check is a proof, and MuSig2 signing and ElligatorSwift key creation are covered through their building blocks only.
+> - **Enable `PSTATE.DIT` on Apple Silicon:** with `PSTATE.DIT` at its default of `0`, the same binaries show a large, reproducible operand-dependent timing difference in scalar arithmetic on two of the three backends, although the machine code has no secret-dependent branch. A `#![forbid(unsafe_code)]` library cannot set the bit, so callers that handle secret keys should set `PSTATE.DIT = 1` at their application boundary. See [`docs/CONSTANT_TIME.md`](docs/CONSTANT_TIME.md).
 
 ---
 
@@ -20,17 +23,17 @@ Larger Koblitz-style siblings of Bitcoin's `secp256k1`—preserving the curve eq
 Cryptographic confidence in new curve parameters and arithmetic comes from **implementation diversity**:
 
 1. **Clean-room independence:** `finneycurves-rs` was built from scratch in safe `#![no_std]` Rust using **only the published domain parameters** from [`roasbeef/finneycurves`](https://github.com/roasbeef/finneycurves). No upstream Go or Lean implementation source code was read or ported.
-2. **Independent parameter & proof stack:** Every curve constant (`p`, `n`, `G`, `(β, λ)`, quadratic twist order `3 × prime`, and universal GLV split bounds `< 2^192` / `< 2^256`) is independently verified from first principles in Rust against an arbitrary-precision `num-bigint` oracle, backed by **two** cross-checked runtime arithmetic engines (`crypto-bigint` and Coq-verified `fiat-crypto v0.1.6`) and exhaustive prime-order small-curve group tests.
-3. **Bit-for-bit cross-implementation equivalence:** Through language-neutral JSON test-vector suites ([`vectors/`](vectors/SCHEMA.md), **428 multi-assertion records**: 340 core arithmetic/group records + 88 protocol records across Finney-384 and Finney-512) and a black-box Go runner ([`scripts/crosscheck-go.sh`](scripts/crosscheck-go.sh)), we verify that `roasbeef/finneycurves` (Go) and `finneycurves-rs` (Rust, both `bigint` and `fiat` backends) agree bit-for-bit on canonical/non-canonical encodings, field/scalar arithmetic, square roots, twist rejections, group law edge cases, GLV rounding cliffs, multi-scalar multiplications, BIP-340-style Schnorr signing & verification, Taproot x-only key tweaking, raw ECDH points, and final MuSig2 aggregate signatures.
+2. **Independent parameter & proof stack:** Every curve constant (`p`, `n`, `G`, `(β, λ)`, quadratic twist order `3 × prime`, and universal GLV split bounds `< 2^192` / `< 2^256`) is independently verified from first principles in Rust against an arbitrary-precision `num-bigint` oracle, backed by **three** cross-checked base-field implementations (special-form and Montgomery code synthesized by `fiat-crypto v0.1.6`, and `crypto-bigint`) and exhaustive prime-order small-curve group tests.
+3. **Bit-for-bit cross-implementation equivalence:** Through language-neutral JSON test-vector suites ([`vectors/`](vectors/SCHEMA.md), **428 multi-assertion records**: 340 core arithmetic/group records + 88 protocol records across Finney-384 and Finney-512) and a black-box Go runner ([`scripts/crosscheck-go.sh`](scripts/crosscheck-go.sh)), we verify that `roasbeef/finneycurves` (Go) and `finneycurves-rs` (Rust, on all three field backends) agree bit-for-bit on canonical/non-canonical encodings, field/scalar arithmetic, square roots, twist rejections, group law edge cases, GLV rounding cliffs, multi-scalar multiplications, BIP-340-style Schnorr signing & verification, Taproot x-only key tweaking, raw ECDH points, and final MuSig2 aggregate signatures.
 
 ### Current Scope & Protocol Interoperability
 
-- **Core Arithmetic & Group Layer (`--no-default-features` compatible):** `F_p` and `F_n` arithmetic (`bigint` + `fiat-crypto`), complete Renes–Costello–Batina `a = 0` projective group operations on all secret-handling paths, L1-resident compile-time fixed-base `mul_base_ct`, 2-stream constant-time GLV `mul_ct`, fast Jacobian (`2M + 5S` / `8M + 3S`) 4-stream GLV + width-5 w-NAF + Strauss `double_mul_affine_vartime` / `double_mul_vartime`, and compressed SEC 1 & BIP-340 even-`y` x-only point codecs.
+- **Core Arithmetic & Group Layer (`--no-default-features` compatible):** `F_p` arithmetic on three interchangeable backends (`solinas`, `bigint`, `fiat`) and Montgomery `F_n` arithmetic, complete Renes–Costello–Batina `a = 0` projective group operations on all secret-handling paths, L1-resident compile-time fixed-base `mul_base_ct` / `mul_base_ct_affine`, 2-stream constant-time GLV `mul_ct` / `mul_ct_affine`, fast Jacobian (`2M + 5S` / `8M + 3S`) 4-stream GLV + width-5 w-NAF + Strauss `double_mul_affine_vartime` / `double_mul_vartime`, and compressed SEC 1 & BIP-340 even-`y` x-only point codecs.
 - **Protocol Suite (default features: `schnorr`, `ecdh`, `ellswift`, `musig2` — all `#![no_std]` & zero-`alloc`):**
-  - `schnorr`: BIP-340-style signing & zero-inversion fast-reject verification (`SHA-384` / `SHA-512`), zero-`alloc` `verify_batch`, and BIP-341 x-only `tweak_add` / `check_tweaked` (**upstream-verified** against `roasbeef/finneycurves`).
+  - `schnorr`: BIP-340-style signing & zero-inversion fast-reject verification (`SHA-384` / `SHA-512`), zero-`alloc` Strauss `verify_batch` on shared doublings, opt-in `sign_with_aux_verified`, and BIP-341 x-only `tweak_add` / `check_tweaked` (**upstream-verified** against `roasbeef/finneycurves`).
   - `ecdh`: Constant-time `diffie_hellman_point` (**upstream-verified**), `diffie_hellman` (**draft** compressed-point SHA-384/512 KDF), and `diffie_hellman_custom`.
   - `ellswift`: BIP-324 ElligatorSwift (`96`-byte / `128`-byte uniform public keys, constant-time `XSwiftEC`, 8-case `XSwiftECInv`, deterministic/RNG encoding, and v2 transport XDH).
-  - `musig2`: BIP-327 two-nonce multi-signatures (`key_sort`, `KeyAggContext` with chained plain & x-only tweaks, compile-time single-use non-`Clone` `SecNonce`, `PubNonce`, `AggNonce`, `Session`, `deterministic_sign`, `partial_sig_verify`, and `partial_sig_agg` producing standard upstream-verifiable Schnorr `Signature`s).
+  - `musig2`: BIP-327 two-nonce multi-signatures (`key_sort`, `KeyAggContext` with chained plain & x-only tweaks, compile-time single-use non-`Clone` `SecNonce`, `PubNonce`, `AggNonce`, `Session` (signing and partial verification reject any key list other than the one its `KeyAggContext` was built from), `deterministic_sign`, `partial_sig_verify`, and `partial_sig_agg` producing standard upstream-verifiable Schnorr `Signature`s).
   - See **[`docs/PROTOCOL_SPECS.md`](docs/PROTOCOL_SPECS.md)** for the full table calling out which domain-separation tags are **upstream-verified (`roasbeef/finneycurves`)** vs **`draft-finneycurves-rs`** values that a Go implementation must match. (Silent Payments / BIP-352 is deferred to transaction-layer crates; Hal-384 / Hal-512 2-cycle partner curves remain future work.)
 
 ---
@@ -42,8 +45,8 @@ This crate sits alongside several active projects and verification efforts explo
 - **[`roasbeef/finneycurves`](https://github.com/roasbeef/finneycurves)** *(Olaoluwa Osuntokun / Roasbeef)* — Upstream specification and Go + Lean 4 repository defining **Finney-384** (`secp384k1`), the **Finney-512** (`secp512k1`) candidate, and their 2-cycle partners (**Hal-384** / **Hal-512**), complete with Lean 4 parameter proofs, Goose/Perennial Go-limb proofs, and PARI/GP checks. `finneycurves-rs` targets **exact mathematical equivalence** with `roasbeef/finneycurves` and cross-checks against it via [`scripts/crosscheck-go.sh`](scripts/crosscheck-go.sh).
 - **[`callebtc/secp384k1`](https://github.com/callebtc/secp384k1)** *(Calle)* — A C89/`__int128` port of `libsecp256k1` (including ECDSA, BIP-340-style Schnorr, MuSig2, ElligatorSwift, and Silent Payments over `SHA-384`). **Important note:** despite sharing the systematic working name `secp384k1`, Calle's library and Roasbeef's Finney-384 define **two different elliptic curves** over different primes because their deterministic NUMS search rules prioritized different constraints (see table below and [`docs/PARAMETERS.md`](docs/PARAMETERS.md)).
 - **[`mjamiv`'s GLV `ReciprocalSplit` Review Bundle](https://gist.github.com/mjamiv/7ff4b7d640fffabbd15e00a7d67a60fc)** — Generalizes the rounded `2^S`-shifted Babai GLV split proof in Lean 4 across both `roasbeef/finneycurves` and `callebtc/secp384k1`, paired with deterministic rounding-transition boundary vectors. We adapted its exact integer triangle-inequality budget certificate and clamped rounding-cliff witness tests in [`tests/suite/scalar_mul_encoding.rs`](tests/suite/scalar_mul_encoding.rs) for both Finney-384 (`S = 2^575`) and Finney-512 (`S = 2^768`).
-- **[`RustCrypto/elliptic-curves`](https://github.com/RustCrypto/elliptic-curves)** & **[`mit-plv/fiat-crypto`](https://github.com/mit-plv/fiat-crypto)** — `finneycurves-rs` mirrors the dual-backend architecture of RustCrypto's `p384` crate (`primefield` + `primeorder` complete `EquationAIsZero` formulas) and adapts `k256`'s GLV decomposition approach (`Apache-2.0 OR MIT`), pairing `crypto-bigint` with Coq-proven 64-bit `word-by-word-montgomery` + `divstep` code synthesized by `fiat-crypto v0.1.6`.
-- **[`bitcoin-core/secp256k1`](https://github.com/bitcoin-core/secp256k1)** — Algorithmic inspiration for Koblitz GLV + w-NAF + Strauss verification, Bernstein–Yang `safegcd` constant-time inversion, and exhaustive small-curve prime-order group-law testing.
+- **[`RustCrypto/elliptic-curves`](https://github.com/RustCrypto/elliptic-curves)** & **[`mit-plv/fiat-crypto`](https://github.com/mit-plv/fiat-crypto)** — `finneycurves-rs` builds on RustCrypto's `primefield` + `primeorder` (complete `EquationAIsZero` formulas, as in the `p384` crate) and adapts `k256`'s GLV decomposition approach (`Apache-2.0 OR MIT`). The field code synthesized by `fiat-crypto v0.1.6` comes from three of its generators: `dettman-multiplication` and `unsaturated-solinas` for the default special-form field, and `word-by-word-montgomery` (with `divstep`) for the `fiat` backend. What those proofs cover, and what they do not, is spelled out in [`docs/PROVENANCE.md`](docs/PROVENANCE.md).
+- **[`bitcoin-core/secp256k1`](https://github.com/bitcoin-core/secp256k1)** — The reference this crate follows wherever it had a choice: a special-form field on unsaturated limbs (its 5x52 field), Koblitz GLV + w-NAF + Strauss verification, fixed-base table accumulation without per-lookup re-validation (`ecmult_gen`), signing without self-verification, Valgrind-based constant-time testing (`ctime_tests`), Bernstein–Yang `safegcd` inversion (scalar field and variable-time paths; the default field inverts in constant time with a fixed addition chain instead), and exhaustive small-curve prime-order group-law testing. [`docs/DECISIONS.md`](docs/DECISIONS.md) records each of these choices.
 
 ### Why Roasbeef's `Finney-384` and Calle's `callebtc/secp384k1` Are Different Curves
 
@@ -54,44 +57,56 @@ Both curves scan `p = 2^384 − c` requiring `p ≡ 7 (mod 12)`, prime order `n 
 | **Base-field prime `p`** | `2^384 − 225,114,369` (`c` = 28 bits) | `2^384 − 25,454,517` (`c` = 25 bits, `< 2^26` for 15×26-bit C limbs) |
 | **Curve equation** | `y² = x³ + 7` (`b = 7` pinned to match Bitcoin) | `y² = x³ + 10` (`b = 10`, smallest `b ≥ 1` at minimal `c`) |
 | **GLV multiplier width** | `t ≈ 1.85√p`, conjugate `λ` (`G1` is 385 bits at `2^576`; 384 bits at `2^575`) | Enforced `t > ⌊√p⌋ + 2` + smaller-multiplier `λ` so `G1, G2 < 2^384` at `2^576` |
-| **Generator `G`** | Minimal `Gx = 1`, principal root `Gy` (**odd**, `0x03`) | `Gx = SHA-384("secp384k1 generator:2")`, **even** `Gy` (`0x02`) |
+| **Generator `G`** | Minimal `Gx = 1`, `Gy` the smaller of the two roots (**odd**, `0x03`) | `Gx = SHA-384("secp384k1 generator:2")`, **even** `Gy` (`0x02`) |
 
 ---
 
-## Architecture & Dual Backends
+## Architecture & Field Backends
 
-### 1. Selectable Field & Scalar Engines (`bigint` vs `fiat`)
+### 1. Three Interchangeable Base-Field Implementations
 
-- **`bigint` (default):** `primefield::monty_field_arithmetic!` over `crypto-bigint::U384` (`6 × u64`) and `U512` (`8 × u64`), featuring fast batched 62-bit `safegcd` inversion.
-- **`fiat` (`RUSTFLAGS='--cfg finneycurves_backend="fiat"'`):** `primefield::fiat_monty_field_arithmetic!` wired to committed `fiat-crypto v0.1.6` 64-bit `word-by-word-montgomery` Rust synthesis ([`src/fiat/`](src/fiat/mod.rs)), including synthesized Bernstein–Yang `divstep` constant-time inversion (`1,110` steps for 384-bit; `1,479` steps for 512-bit). Every `cargo test` run also cross-checks `bigint` vs `fiat` side-by-side on edge cases and `proptest` inputs.
+Selected at build time with `RUSTFLAGS='--cfg finneycurves_backend="<name>"'`. Whichever one is selected, every `cargo test` run compiles all three and cross-checks them against each other on edge cases and `proptest` inputs.
+
+- **`solinas` (default on 64-bit targets):** special-form arithmetic for `p = 2^k − c` on unsaturated limbs (`7` limbs for Finney-384, `9` for Finney-512), the approach of libsecp256k1's 5x52 field. Multiplication, squaring, carrying, addition, subtraction, negation and byte conversion are synthesized by `fiat-crypto v0.1.6` (`dettman-multiplication` + `unsaturated-solinas`, [`src/fiat/`](src/fiat/mod.rs)); inversion and square roots are fixed addition chains over them.
+- **`bigint` (default on every other target):** `primefield::monty_field_arithmetic!` over `crypto-bigint::U384` (`6 × u64`) and `U512` (`8 × u64`) Montgomery arithmetic, with 62-bit `safegcd` inversion.
+- **`fiat` (64-bit targets only):** `primefield::fiat_monty_field_arithmetic!` wired to committed `fiat-crypto v0.1.6` 64-bit `word-by-word-montgomery` synthesis, including Bernstein–Yang `divstep` constant-time inversion (`1,110` steps for 384-bit; `1,479` steps for 512-bit).
+
+The scalar field `F_n` uses Montgomery arithmetic on every backend: `fiat-crypto` code under `fiat`, `crypto-bigint` otherwise.
+
+**What "formally verified" covers.** The `fiat-crypto` proofs cover the limb-level field functions of the `solinas` and `fiat` backends, for inputs inside stated bounds. They do not cover the Rust wrappers that call those functions (including the argument that the bounds always hold), the zero test and equality, the addition chains, the `bigint` backend, the scalar field outside `fiat`, point arithmetic, scalar multiplication, encodings, or any protocol. Those rest on tests, differential fuzzing against an arbitrary-precision oracle, and cross-implementation vectors. See [`docs/PROVENANCE.md`](docs/PROVENANCE.md).
 
 ### 2. Group Law, GLV & Point Encodings
 
 - **Complete `a = 0` formulas:** `primeorder::point_arithmetic::EquationAIsZero` (Renes–Costello–Batina EUROCRYPT 2016, Algorithms 7–9) eliminates exceptional-point branches across all constant-time paths.
-- **L1-resident `const` basepoint tables:** 8-accumulator (32-bit window spacing) signed radix-16 affine tables (`9.9 KiB` for Finney-384; `17.4 KiB` for Finney-512) constructed at compile time via Montgomery batch inversion—zero `std` or runtime `OnceLock` initialization required.
+- **L1-resident `const` basepoint tables:** 8-accumulator (32-bit window spacing) signed radix-16 affine tables (`11.4 KiB` for Finney-384 and `19.1 KiB` for Finney-512 on the default field) constructed at compile time via Montgomery batch inversion—zero `std` or runtime `OnceLock` initialization required.
 - **GLV scalar multiplication:**
-  - `mul_base_ct(&k)`: constant-time fixed-base `k · G` with linear 8-entry masked window scans and `core::hint::black_box` sign-mask barriers.
-  - `mul_ct(&P, &k)`: constant-time variable-base `k · P` using 2-stream GLV decomposition (`|k1|, |k2| < 2^192` or `< 2^256`) and two 8-point `LookupTable`s, halving curve doublings.
+  - `mul_base_ct(&k)` / `mul_base_ct_affine(&k)`: constant-time fixed-base `k · G` with linear 8-entry masked window scans and `core::hint::black_box` sign-mask barriers. Table entries are accumulated straight from their coordinates, as libsecp256k1's `ecmult_gen` does, and the result is validated once.
+  - `mul_ct(&P, &k)` / `mul_ct_affine(&P_aff, &k)`: constant-time variable-base `k · P` using 2-stream GLV decomposition (`|k1|, |k2| < 2^192` or `< 2^256`) and two 8-point `LookupTable`s, halving curve doublings. The affine form skips the field inversion the projective form needs before it can apply the endomorphism.
+  - **The `*` operator is not the fast path.** `ProjectivePoint * Scalar` is constant-time and correct, but it is `primeorder`'s generic ladder, which a curve cannot replace: no endomorphism, and no basepoint table for `ProjectivePoint::GENERATOR * k`. It takes `1.3` to `1.5` times as long as `mul_ct` and `2.6` to `3.6` times as long as `mul_base_ct`. The protocols in this crate never use it.
   - `double_mul_affine_vartime(&a, &P_aff, &b)` & `double_mul_vartime(&a, &P, &b)`: **variable-time (public verification inputs only)** `a · P + b · G` using 4-stream GLV decomposition, width-5 w-NAF recoding, compile-time `G`/`φ(G)` affine odd tables, single-inversion batch-normalized `P`/`φ(P)` affine odd tables, and `2M + 5S` / `8M + 3S` Jacobian Strauss interleaved doubling.
-- **Canonical point codecs:** Fixed-width compressed SEC 1 (`49` / `65` bytes), BIP-340 even-`y` x-only (`48` / `64` bytes), and `Sec1Point`, enforcing canonical `< p` coordinates and `y² ≡ x³ + 7 (mod p)`.
+  - `schnorr::verify_batch`: Strauss multi-scalar multiplication over the whole batch, four signatures (eight points) per pass on one shared doubling chain, on a fixed stack buffer. In a batch of 64, a signature costs `16%` to `21%` less than a single verification.
+- **Canonical point codecs:** Fixed-width compressed SEC 1 (`49` / `65` bytes) and BIP-340 even-`y` x-only (`48` / `64` bytes), enforcing canonical `< p` coordinates and `y² ≡ x³ + 7 (mod p)`, with exactly one encoding per point. The generic `Sec1Point` parsers validate the same way but accept more than one encoding per key (see the warning at the top).
 
 ### Apple M4 Max Performance Snapshot (`rustc 1.100.1 --release`, `#![forbid(unsafe_code)]`)
 
-Full methodology and 34-benchmark breakdown in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md):
+Fastest backend per curve in bold. Methodology, all 40 benchmarks and the before/after comparison are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
 
-| Operation | Finney-384 (`bigint`) | Finney-384 (`fiat`) | Finney-512 (`bigint`) | Finney-512 (`fiat`) |
-|---|---:|---:|---:|---:|
-| `field/mul` | `34.55 ns` | **`26.21 ns`** | `57.49 ns` | **`42.41 ns`** |
-| `field/invert` (CT `safegcd`) | **`6.19 µs`** | `19.26 µs` | **`9.73 µs`** | `37.01 µs` |
-| `field/sqrt` (`a^((p+1)/4)`) | `32.39 µs` | **`26.81 µs`** | `66.69 µs` | **`54.88 µs`** |
-| `scalar/split_glv` (CT) | **`367.83 ns`** | `368.71 ns` | `583.16 ns` | **`575.93 ns`** |
-| `group/mul_base_ct` (`k · G`) | `122.47 µs` | **`94.72 µs`** | `243.68 µs` | **`184.97 µs`** |
-| `group/mul_ct_glv` (`k · P`) | `211.01 µs` | **`176.08 µs`** | `415.53 µs` | **`337.82 µs`** |
-| `group/double_mul_affine_vartime` (`a · P_aff + b · G`) | `175.95 µs` | **`139.17 µs`** | `352.23 µs` | **`277.76 µs`** |
-| `schnorr/sign` (CT `sign_with_aux`) | `130.22 µs` | **`114.19 µs`** | `253.66 µs` | **`220.79 µs`** |
-| `schnorr/verify` (Jacobian `X == r · Z²`) | `174.16 µs` | **`139.24 µs`** | `344.00 µs` | **`270.43 µs`** |
-| `ellswift/decode` (CT `XSwiftEC`) | **`109.30 µs`** | `118.04 µs` | **`217.89 µs`** | `240.90 µs` |
-| `ellswift/create` (`create_from_secret_with_aux`) | `198.40 µs` | **`172.78 µs`** | `460.21 µs` | **`393.98 µs`** |
+| Operation | Finney-384 `solinas` (default) | Finney-384 `bigint` | Finney-384 `fiat` | Finney-512 `solinas` (default) | Finney-512 `bigint` | Finney-512 `fiat` |
+|---|---:|---:|---:|---:|---:|---:|
+| `field/mul` | **`18.59 ns`** | `33.54 ns` | `26.08 ns` | **`25.16 ns`** | `57.04 ns` | `42.01 ns` |
+| `field/square` | **`9.24 ns`** | `33.57 ns` | `28.14 ns` | **`13.11 ns`** | `56.65 ns` | `48.49 ns` |
+| `field/invert` (constant-time) | **`5.13 µs`** | `6.15 µs` | `18.98 µs` | **`10.35 µs`** | `10.42 µs` | `36.58 µs` |
+| `field/sqrt` (`a^((p+1)/4)`) | **`5.02 µs`** | `16.83 µs` | `14.73 µs` | **`10.33 µs`** | `34.99 µs` | `29.87 µs` |
+| `group/mul_base_ct` (`k · G`) | **`40.87 µs`** | `90.02 µs` | `85.95 µs` | **`71.14 µs`** | `171.70 µs` | `154.96 µs` |
+| `group/mul_ct_glv` (`k · P`) | **`82.23 µs`** | `209.76 µs` | `172.39 µs` | **`142.87 µs`** | `413.50 µs` | `332.94 µs` |
+| `group/double_mul_affine_vartime` (`a · P + b · G`) | **`72.00 µs`** | `174.28 µs` | `138.04 µs` | **`126.29 µs`** | `350.83 µs` | `275.69 µs` |
+| `schnorr/sign` | **`41.83 µs`** | `91.20 µs` | `80.79 µs` | **`72.16 µs`** | `172.50 µs` | `156.47 µs` |
+| `schnorr/verify` | **`73.12 µs`** | `174.55 µs` | `138.93 µs` | **`124.29 µs`** | `343.84 µs` | `270.42 µs` |
+| `schnorr/verify_batch`, per signature in a batch of 64 | **`61.21 µs`** | `140.28 µs` | `113.51 µs` | **`104.13 µs`** | `271.64 µs` | `215.66 µs` |
+| `ellswift/decode` (constant-time `XSwiftEC`) | **`26.09 µs`** | `64.03 µs` | `83.57 µs` | **`52.20 µs`** | `126.47 µs` | `164.50 µs` |
+| `ellswift/create` | **`55.94 µs`** | `128.24 µs` | `115.32 µs` | **`109.56 µs`** | `285.21 µs` | `253.14 µs` |
+
+Against the previous default (`bigint` at commit `00e82e2`), on the same machine: Schnorr signing went from `130.3 µs` to `41.8 µs` (Finney-384) and from `251.1 µs` to `72.2 µs` (Finney-512), verification from `175.1 µs` to `73.1 µs` and from `342.7 µs` to `124.3 µs`.
 
 ---
 
@@ -100,15 +115,24 @@ Full methodology and 34-benchmark breakdown in [`docs/BENCHMARKS.md`](docs/BENCH
 Pinned toolchain: **Rust `1.100`** ([`rust-toolchain.toml`](rust-toolchain.toml), Edition `2024`).
 
 ```sh
-# 1. Format and lint both arithmetic backends
+# 1. Format and lint: library on every field backend, fuzz targets, constant-time harness
 cargo fmt --all -- --check
 cargo clippy --all-targets -- -D warnings
+RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo clippy --all-targets -- -D warnings
 RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo clippy --all-targets -- -D warnings
+cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path ctgrind/Cargo.toml --all-targets -- -D warnings
 
-# 2. Run all 79 tests (Baillie-PSW parameters, exhaustive small curves, GLV certificates,
-#    side-by-side backend cross-checks, Schnorr/Taproot/ECDH/EllSwift/MuSig2, and 428 JSON vectors)
+# 2. Run all 133 tests (Baillie-PSW parameters, exhaustive small curves, GLV certificates,
+#    three-way field cross-checks, Schnorr/Taproot/ECDH/EllSwift/MuSig2, and 428 JSON vectors):
+#    first in the dev profile, which keeps overflow checks and debug assertions, then optimized
+#    on the default backend (`solinas` on 64-bit targets), on `bigint` and on `fiat`
+cargo nextest run
 cargo nextest run --release
+RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo nextest run --release
 RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo nextest run --release
+#    and the 118 tests of the core arithmetic with every protocol module switched off
+cargo nextest run --release --no-default-features
 
 # 3. Verify committed fiat-crypto files match fresh v0.1.6 synthesis
 ./scripts/regen-fiat.sh --check
@@ -117,36 +141,49 @@ RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo nextest run --release
 cargo run --release --example gen_vectors -- --check
 ./scripts/crosscheck-go.sh
 
-# 5. Empirical constant-time Welch's t-test suite (dudect, ARM64 PSTATE.DIT = 1)
-cargo run --release --example ct_dudect -- --enable-dit --strict
-RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo run --release --example ct_dudect -- --enable-dit --strict
+# 5. Constant-time, deterministic: Valgrind memcheck with the secrets marked undefined
+#    (Linux with valgrind installed; `--docker` runs it in a container from anywhere)
+./scripts/ctgrind.sh --docker
+RUSTFLAGS='--cfg finneycurves_backend="bigint"' ./scripts/ctgrind.sh --docker
+RUSTFLAGS='--cfg finneycurves_backend="fiat"' ./scripts/ctgrind.sh --docker
 
-# 6. Supply-chain hygiene (licenses, advisories, bans, sources, crate audits)
+# 6. Constant-time, statistical: Welch's t-test on execution time (dudect, ARM64 PSTATE.DIT = 1)
+cargo run --release --example ct_dudect -- --enable-dit --scale 4 --strict --retries 2
+
+# 7. Fuzzing: every cargo-fuzz target from the committed seed corpus, 60 s each
+./scripts/fuzz-smoke.sh
+
+# 8. Supply chain: licenses, advisories, yanked versions and sources (cargo-deny); change
+#    detection for the dependency set (cargo-vet passes through exemptions: the cryptographic
+#    dependencies are unaudited, see docs/DECISIONS.md); consistent lockfiles
 cargo deny check
 cargo vet
+python3 scripts/check-lockfiles.py
 
-# 7. Criterion benchmarks & cargo-fuzz target check
+# 9. Criterion benchmarks
 cargo bench --bench curves
-RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo bench --bench curves
-cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
 ```
+
+CI ([`ci.yml`](.github/workflows/ci.yml)) runs steps 1 to 8 on every pull request, with the tests and the timing check on Linux and macOS for each backend. A weekly soak run ([`soak.yml`](.github/workflows/soak.yml)) repeats the fuzzing for 30 minutes per target and the timing check at a larger sample size.
 
 ---
 
 ## Repository Map & Documentation
 
-- [`src/`](src/lib.rs) — `#![no_std]` library (`finney384`, `finney512`, `curve_ops`, `schnorr_ops`, `ecdh_ops`, `ellswift_ops`, `musig2_ops`, and committed `fiat/` synthesis).
+- [`src/`](src/lib.rs) — `#![no_std]` library (`finney384`, `finney512`, `curve_ops`, `field_solinas`, `pow_chain`, `schnorr_ops`, `ecdh_ops`, `ellswift_ops`, `musig2_ops`, and committed `fiat/` synthesis).
 - [`vectors/`](vectors/SCHEMA.md) — Language-neutral `finneycurves-vectors-v1` (340 core records) and `finneycurves-protocols-v1` (88 protocol records) JSON suites.
 - [`examples/`](examples/) — Deterministic vector generator ([`gen_vectors.rs`](examples/gen_vectors.rs)) and empirical `dudect` timing harness ([`ct_dudect.rs`](examples/ct_dudect.rs)).
-- [`scripts/`](scripts/) — `fiat-crypto v0.1.6` regeneration ([`regen-fiat.sh`](scripts/regen-fiat.sh)) and black-box Go equivalence check ([`crosscheck-go.sh`](scripts/crosscheck-go.sh)).
+- [`scripts/`](scripts/) — `fiat-crypto v0.1.6` regeneration ([`regen-fiat.sh`](scripts/regen-fiat.sh)), black-box Go equivalence check ([`crosscheck-go.sh`](scripts/crosscheck-go.sh)), Valgrind constant-time check ([`ctgrind.sh`](scripts/ctgrind.sh)), bounded fuzzing run ([`fuzz-smoke.sh`](scripts/fuzz-smoke.sh)) and its seed generator ([`gen-fuzz-seeds.py`](scripts/gen-fuzz-seeds.py)), and the lockfile consistency check ([`check-lockfiles.py`](scripts/check-lockfiles.py)).
+- [`ctgrind/`](ctgrind/src/main.rs) — Stand-alone harness crate for the Valgrind check. It issues the memcheck client requests itself, so the library needs no hooks and stays `#![forbid(unsafe_code)]`.
 - [`tests/suite/`](tests/suite/main.rs) — Single-binary integration suite (`ref_math`, `parameters`, `field_scalar`, `exhaustive`, `scalar_mul_encoding`, `protocols`, `vectors`).
-- [`fuzz/`](fuzz/Cargo.toml) — `cargo-fuzz` targets for untrusted byte decoding and differential arithmetic.
+- [`fuzz/`](fuzz/Cargo.toml) — `cargo-fuzz` targets for untrusted byte decoding and differential arithmetic, with a committed seed corpus ([`fuzz/seeds/`](fuzz/seeds/)).
+- [`.github/workflows/`](.github/workflows/ci.yml) — CI gates ([`ci.yml`](.github/workflows/ci.yml)) and the weekly soak run ([`soak.yml`](.github/workflows/soak.yml)).
 - [`docs/PROTOCOL_SPECS.md`](docs/PROTOCOL_SPECS.md) — **Schnorr, Taproot tweaking, ECDH, ElligatorSwift & MuSig2 specs, with the upstream-verified vs `draft-finneycurves-rs` domain-tag contract for Go interoperability.**
 - [`docs/PARAMETERS.md`](docs/PARAMETERS.md) — Independent Baillie-PSW primality, twist order, `(β, λ)` pairing verification, and Finney-384 vs `callebtc/secp384k1` comparison.
-- [`docs/PROVENANCE.md`](docs/PROVENANCE.md) — `fiat-crypto v0.1.6` digests, exact commands, and `word-by-word-montgomery` vs `unsaturated-solinas` limb analysis.
-- [`docs/DECISIONS.md`](docs/DECISIONS.md) — Dependency inventory, complete `EquationAIsZero` group law, L1-resident 8-accumulator `BASEPOINT_TABLE`, and GLV shift bounds.
-- [`docs/CONSTANT_TIME.md`](docs/CONSTANT_TIME.md) — Function-by-function constant-time audit, ARM64 disassembly check, and Apple M4 Max `dudect` (`PSTATE.DIT`) results.
-- [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — Criterion micro-benchmark tables and `bigint` vs `fiat` trade-offs.
+- [`docs/PROVENANCE.md`](docs/PROVENANCE.md) — What the `fiat-crypto` proofs cover and what they do not, tool and file digests, exact synthesis commands, and the limb bounds the wrappers rely on.
+- [`docs/DECISIONS.md`](docs/DECISIONS.md) — Dependency inventory, the three field backends, complete `EquationAIsZero` group law, L1-resident 8-accumulator `BASEPOINT_TABLE`, GLV shift bounds, signing without self-verification, and the constant-time and fuzzing gates.
+- [`docs/CONSTANT_TIME.md`](docs/CONSTANT_TIME.md) — The constant-time claim, the Valgrind check and its results, declassification points, `dudect` measurements with `PSTATE.DIT` on and off, the function inventory, and what neither check covers.
+- [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — Criterion tables for all three backends, the before/after comparison, batch verification, and the headroom not taken.
 - [`docs/SCHNORR_DESIGN.md`](docs/SCHNORR_DESIGN.md) — Phase 2 Schnorr signature ecosystem survey, subtle implementation traps, and recommended Rust architecture.
 - [`docs/REFERENCES.md`](docs/REFERENCES.md) — Complete bibliography of papers, standards, tools, and repositories consulted.
 

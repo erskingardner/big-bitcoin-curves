@@ -19,12 +19,16 @@ For each curve, the test suite verifies from scratch using textbook affine arith
 
 1. **Pseudo-Mersenne form & congruences:** `p == 2^k - c`, exact bit widths of `p`, `n`, and `2^k - n`, `n < p`, and residues `p mod 4`, `p mod 3`, `p mod 8`, `p mod 12`.
 2. **Primality (`Baillie-PSW + 25-base Miller-Rabin`):** `p`, `n`, and the prime twist factor `m = (2p + 2 - n) / 3` pass trial division, strong Miller-Rabin across all 25 primes `2..=97`, and the strong Lucas probable-prime test with Selfridge's Method A parameter selection (`D in {5, -7, 9, -11, ...}`). The primality tester itself is unit-tested against strong base-2 Miller-Rabin pseudoprimes (including Jaeschke's 7-base composite `341550071728321`), strong Selfridge Lucas pseudoprimes (`5459`, `5777`, `10877`, ...), Carmichael numbers, and prime squares.
-3. **Hasse bound & group order:** `(p + 1 - n)^2 <= 4p`, `G = (Gx, Gy)` satisfies `Gy^2 == Gx^3 + 7 (mod p)`, every positive integer `1 <= x < Gx` has non-square `x^3 + 7 (mod p)`, `n * G == O`, and `(n - 1) * G == -G`. Because `n` is prime and `n > 4 * sqrt(p)`, `n * G == O` with `G != O` determines `#E(F_p) = n` uniquely (cofactor `h = 1`).
+3. **Hasse bound & group order:** `(p + 1 - n)^2 <= 4p`, `G = (Gx, Gy)` satisfies `Gy^2 == Gx^3 + 7 (mod p)`, every positive integer `1 <= x < Gx` has non-square `x^3 + 7 (mod p)`, `Gy` is the smaller of the two square roots (`Gy < p - Gy`, see "Generator `y` selection" below), `n * G == O`, and `(n - 1) * G == -G`. Because `n` is prime and `n > 4 * sqrt(p)`, `n * G == O` with `G != O` determines `#E(F_p) = n` uniquely (cofactor `h = 1`).
 4. **GLV endomorphism pairing:**
    - `0 < beta < p`, `beta != 1`, `beta^3 == 1 (mod p)`, `1 + beta + beta^2 == 0 (mod p)`.
    - `0 < lambda < n`, `lambda != 1`, `lambda^3 == 1 (mod n)`, `1 + lambda + lambda^2 == 0 (mod n)`.
    - `lambda * G == (beta * Gx mod p, Gy)` and `lambda^2 * G == (beta^2 * Gx mod p, Gy)`.
 5. **Quadratic twist order:** `#E'(F_p) = 2p + 2 - n` satisfies `#E' == 3 * m` where `m` is a `(k - 1)`-bit probable prime. In addition, the test locates a full-order point `P'` on the quadratic twist `y^2 = x^3 - 7 (mod p)` (`-1` is a quadratic non-residue since `p == 3 (mod 4)`) and confirms `3 * P' != O`, `m * P' != O`, and `(3 * m) * P' == O`.
+
+### Generator `y` selection
+
+Upstream fixes `Gx` as the smallest positive `x` on the curve but does not state which of the two roots `Gy` is. The rule that fits both published generators is **the smaller root as an integer** (`Gy < p - Gy`). "The principal root `(Gx^3 + 7)^((p+1)/4)`" fits Finney-384 only: on Finney-512 the published `Gy` is the negation of the principal root. Parity is not the rule either, since `Gy` is odd on Finney-384 and even on Finney-512, which is why the compressed generators carry different SEC 1 tags (`0x03` and `0x02`) and why x-only lifting of `Gx` gives `-G` on Finney-384 but `G` on Finney-512. `tests/suite/parameters.rs` pins the smaller-root rule and the principal-root relation for each curve, and `tests/suite/scalar_mul_encoding.rs` pins the parity through the compressed generator tags.
 
 ---
 
@@ -40,7 +44,7 @@ For each curve, the test suite verifies from scratch using textbook affine arith
   - Frobenius trace `t = p + 1 - n = +0x1d9852946f8e3e8ccfc9d15c8b342e2aec9bcd36e9966fa8f` (`t^2 < 4p`)
 - **Generator `G`:**
   - `Gx = 0x1`
-  - `Gy = 0x74ca6fba6612e219b7e2e1100ca93b9ca808c90a692df81d671c842fceeaed9422614bee9aece32569bd9f8e6eef0065` (odd)
+  - `Gy = 0x74ca6fba6612e219b7e2e1100ca93b9ca808c90a692df81d671c842fceeaed9422614bee9aece32569bd9f8e6eef0065` (odd; the smaller root, which here is also the principal root `8^((p+1)/4) mod p`)
 - **Endomorphism `(x, y) -> (beta * x, y) = lambda * (x, y)`:**
   - `beta   = 0x7096eccefa2057c85292100cf31e330d82ba2e5a7fa3ed0d44a178f27282f01b4b1ac1a17616e57647a1cf30efa78cfc`
   - `lambda = 0x1ed8c9e3ee45b84875020eea10bab47a8688231ff136628392fcfbfe630b58519d3a4d5bd879c1d4c5c7f45bb95b0608`
@@ -63,7 +67,7 @@ For each curve, the test suite verifies from scratch using textbook affine arith
   - Frobenius trace `t = p + 1 - n = +0x122d86b320308b8a0001d06dd2f37a78189fd297556573ee6792ad3789d9b1b4d` (`t^2 < 4p`)
 - **Generator `G`:**
   - `Gx = 0x2`
-  - `Gy = 0x53bc462c8af1c5d62098452ac975a06c798d8c3dd42a932a2d374c5aad56c4b98fa5d711260d7e512638b64251cf3b6fca419413c12543cbdcc79b77896b4de2` (even)
+  - `Gy = 0x53bc462c8af1c5d62098452ac975a06c798d8c3dd42a932a2d374c5aad56c4b98fa5d711260d7e512638b64251cf3b6fca419413c12543cbdcc79b77896b4de2` (even; the smaller root, which here is the **negation** of the principal root: `Gy = p - 15^((p+1)/4) mod p`)
 - **Endomorphism `(x, y) -> (beta * x, y) = lambda * (x, y)`:**
   - `beta   = 0x6e2d97a3412465768bd58d01498bca70c46da16f0793456bfcb09cef8d6bd8b7d0a9b41c4bc17716868276084804a246f4d83ff18b017f66924fa0af5853a859`
   - `lambda = 0x7cff05120594f77deddfd9793d9cd4a313b88e2a274a43da68aff4ffd25221d7d0221b22cac5d3bb2afa1d29adb57751b452b1955d9e7cf9aa021a57fcd312bf`
@@ -88,4 +92,4 @@ Although both projects use the working name `secp384k1` for a 384-bit `j = 0` GL
 | **Field prime `p`** | `2^384 - 225,114,369` (`c` = 28 bits) | `2^384 - 25,454,517` (`c` = 25 bits, `< 2^26`) |
 | **Curve equation** | `y^2 = x^3 + 7` (`b = 7` pinned to match Bitcoin) | `y^2 = x^3 + 10` (smallest `b >= 1` hitting all rules at minimal `c`) |
 | **Frobenius trace & GLV `G1`** | `t ≈ 1.85 · sqrt(p)` with conjugate `λ` (`b2` = 193 bits, so `G1` is 385 bits at `2^576` and 384 bits at `2^575`) | Enforced `t > floor(sqrt(p)) + 2` + smaller-multiplier `λ` so both `G1` (383 bits) and `G2` (384 bits) fit in 384 bits at `2^576` |
-| **Generator `G`** | Minimal `Gx = 1`, principal root `Gy = 8^((p+1)/4) mod p` (**odd** `Gy`) | Hashed NUMS `Gx = SHA-384("secp384k1 generator:2")`, normalized to **even** `Gy` |
+| **Generator `G`** | Minimal `Gx = 1`, `Gy` the smaller root (on this curve also the principal root `8^((p+1)/4) mod p`; **odd** `Gy`) | Hashed NUMS `Gx = SHA-384("secp384k1 generator:2")`, normalized to **even** `Gy` |

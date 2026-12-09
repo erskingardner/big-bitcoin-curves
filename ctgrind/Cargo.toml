@@ -1,0 +1,19 @@
+[package]
+name = "finneycurves-ctgrind"
+version = "0.0.0"
+publish = false
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0 OR MIT"
+description = "Valgrind memcheck constant-time check for finneycurves (run via scripts/ctgrind.sh)"
+
+# Kept out of the library's package and workspace, like `fuzz/`: this crate contains the
+# `unsafe` Valgrind client requests, the library stays `#![forbid(unsafe_code)]`.
+[workspace]
+
+[dependencies]
+finneycurves = { path = ".." }
+
+[profile.release]
+# Function names and line numbers in Valgrind's reports.
+debug = "line-tables-only"
