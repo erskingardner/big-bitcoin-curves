@@ -1,6 +1,10 @@
-//! Independent pure-Rust implementation of the Finney elliptic curves:
-//! Finney-384 ([`finney384`], `secp384k1`) and Finney-512 ([`finney512`],
-//! `secp512k1` candidate).
+//! Independent pure-Rust implementation of the [`secp384k1`] and [`secp512k1`]
+//! `j = 0` Koblitz elliptic curves (`callebtc/secp384k1`, `callebtc/libsecp512k1`).
+//!
+//! With `--features finney`, this crate also exposes the Finney curve pair
+//! (`finney384` and `finney512`, `roasbeef/finneycurves`) over the same three verified /
+//! cross-checked field backends and protocol machinery; see `docs/SAFECURVES_AND_ECOSYSTEM.md`
+//! for a full mathematical and ecosystem comparison.
 //!
 //! Built on the RustCrypto [`elliptic_curve`], [`primefield`], and [`primeorder`]
 //! ecosystem in `#![no_std]` safe Rust (`#![forbid(unsafe_code)]`).
@@ -72,12 +76,12 @@
 //! Use each curve's `encode_compact` for compact SEC 1 output and `lincomb` for a
 //! possibly empty sum. The underlying `primeorder` 0.14.0 compact trait can return
 //! `0x05 || 0` for the identity, and its optimized constant-time `lincomb` debug-asserts
-//! on an empty input. The Finney functions handle those cases before delegating.
+//! on an empty input. These wrappers handle those cases before delegating.
 //!
 //! # Security Notice
 //!
-//! - **Experimental parameters:** Neither Finney-384 nor Finney-512 is a
-//!   standardized SECG curve. Do not use with real production keys.
+//! - **Experimental parameters:** Neither `secp384k1` / `secp512k1` nor Finney-384 / Finney-512
+//!   is a standardized SECG curve. Do not use with real production keys.
 //! - **Mandatory point validation:** Curves with `j = 0` (`y^2 = x^3 + b`) over
 //!   `p == 1 (mod 3)` have six twist isomorphism classes, several of which have
 //!   small subgroup factors. Because short-Weierstrass doubling and some
@@ -175,8 +179,12 @@ mod pow_chain;
 #[cfg(feature = "schnorr")]
 mod schnorr_ops;
 
+#[cfg(feature = "finney")]
 pub mod finney384;
+#[cfg(feature = "finney")]
 pub mod finney512;
+pub mod secp384k1;
+pub mod secp512k1;
 
 pub use elliptic_curve;
 pub use ff;

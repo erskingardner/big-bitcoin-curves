@@ -1,4 +1,7 @@
-//! Finney-512 (`secp512k1` candidate): `y^2 = x^3 + 7` over `p = 2^512 - 314,258,493`.
+//! Finney-512 (`roasbeef/finneycurves`): `y^2 = x^3 + 7` over `p = 2^512 - 314,258,493`.
+//!
+//! Enabled via the opt-in `finney` Cargo feature (`--features finney`). See
+//! `docs/SAFECURVES_AND_ECOSYSTEM.md` for how Finney-512 compares with [`crate::secp512k1`].
 //!
 //! # Point Validation Warning
 //!
@@ -48,12 +51,9 @@ pub const GENERATOR_Y: FieldElement = FieldElement::from_hex_vartime(
     "53bc462c8af1c5d62098452ac975a06c798d8c3dd42a932a2d374c5aad56c4b98fa5d711260d7e512638b64251cf3b6fca419413c12543cbdcc79b77896b4de2",
 );
 
-/// Finney-512 (`secp512k1` candidate) curve marker type.
+/// Finney-512 (`roasbeef/finneycurves`) curve marker type.
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, PartialOrd, Ord)]
 pub struct Finney512;
-
-/// Systematic curve alias.
-pub type Secp512k1 = Finney512;
 
 impl elliptic_curve::Curve for Finney512 {
     /// 64-byte serialized field elements and scalars.
@@ -172,7 +172,8 @@ pub mod ecdh {
     crate::ecdh_ops::impl_ecdh!(
         hasher: sha2::Sha512,
         field_bytes_len: 64,
-        compressed_len: 65
+        compressed_len: 65,
+        kdf_spec_status: "draft-finneycurves-rs (SHA-512(encode_compressed(d * P)))"
     );
 }
 
@@ -184,6 +185,8 @@ pub mod schnorr {
         hasher: sha2::Sha512,
         field_bytes_len: 64,
         sig_bytes_len: 128,
+        spec_status: "upstream-verified (github.com/roasbeef/finneycurves)",
+        nil_aux_rule: "zero-masked (aux_rand = 0x00^field_bytes, matching Go Sign(msg, nil))",
         aux_tag: "secp512k1/aux",
         nonce_tag: "secp512k1/nonce",
         challenge_tag: "secp512k1/challenge",
@@ -217,6 +220,7 @@ pub mod ellswift {
         hasher: sha2::Sha512,
         field_bytes_len: 64,
         ellswift_bytes_len: 128,
+        hash_tags_status: "draft-finneycurves-rs (must match on Go side for deterministic create & BIP-324 XDH)",
         create_tag: "secp512k1/ellswift/create",
         xdh_tag: "secp512k1/ellswift/xdh"
     );
@@ -231,6 +235,8 @@ pub mod musig2 {
         field_bytes_len: 64,
         compressed_len: 65,
         pubnonce_len: 130,
+        agg_sig_status: "upstream-verified (reuses schnorr_challenge_tag; verifies under Go PublicKey.Verify)",
+        internal_tags_status: "draft-finneycurves-rs (must match on Go side for KeyAgg, NonceGen, and Session)",
         keyagg_list_tag: "secp512k1/MuSig2/KeyAgg list",
         keyagg_coeff_tag: "secp512k1/MuSig2/KeyAgg coefficient",
         aux_tag: "secp512k1/MuSig2/aux",

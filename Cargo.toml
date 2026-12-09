@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0 OR MIT"
-description = "Independent pure-Rust implementation of the Finney elliptic curves (secp384k1 / secp512k1)"
+description = "Independent pure-Rust implementation of secp384k1 and secp512k1 (with optional Finney-384 / Finney-512 support)"
 publish = false
 
 # The benchmark and the examples use the protocol modules. Declaring that lets
@@ -30,9 +30,10 @@ required-features = ["schnorr", "ecdh", "ellswift", "musig2"]
 default = ["schnorr", "ecdh", "ellswift", "musig2"]
 alloc = ["elliptic-curve/alloc", "primeorder/alloc", "signature?/alloc"]
 ecdh = ["dep:sha2"]
-schnorr = ["dep:sha2", "dep:signature"]
 ellswift = ["dep:sha2"]
+finney = []
 musig2 = ["schnorr"]
+schnorr = ["dep:sha2", "dep:signature"]
 
 [dependencies]
 crypto-bigint = { version = "0.7.12", default-features = false }

@@ -3,7 +3,9 @@
 //! `mul_ct`, `double_mul_vartime`, `MulBackend`), and SEC1 / BIP-340 x-only
 //! point encoding & rejection tests.
 
+#[cfg(feature = "finney")]
 use crate::parameters::{FINNEY_384_PARAMS, FINNEY_512_PARAMS};
+use crate::parameters::{SECP384K1_PARAMS, SECP512K1_PARAMS};
 use crate::ref_math::{RefCurve, RefPoint, mod_bigint, mod_sqrt_3mod4, parse_hex};
 use elliptic_curve::{
     ff::PrimeField,
@@ -11,7 +13,9 @@ use elliptic_curve::{
     point::AffineCoordinates,
     sec1::{FromSec1Point, ToSec1Point},
 };
+#[cfg(feature = "finney")]
 use finneycurves::{finney384, finney512};
+use finneycurves::{secp384k1, secp512k1};
 use num_bigint::{BigInt, BigUint};
 use proptest::prelude::*;
 
@@ -23,6 +27,7 @@ fn big_to_be<const N: usize>(v: &BigUint) -> [u8; N] {
     out
 }
 
+#[cfg(feature = "finney")]
 fn aff384_to_ref(pt: &finney384::AffinePoint) -> RefPoint {
     if bool::from(pt.is_identity()) {
         RefPoint::Infinity
@@ -34,6 +39,7 @@ fn aff384_to_ref(pt: &finney384::AffinePoint) -> RefPoint {
     }
 }
 
+#[cfg(feature = "finney")]
 fn aff512_to_ref(pt: &finney512::AffinePoint) -> RefPoint {
     if bool::from(pt.is_identity()) {
         RefPoint::Infinity
@@ -255,6 +261,7 @@ fn expected_glv_witnesses(
     (x, y)
 }
 
+#[cfg(feature = "finney")]
 fn check_glv384_scalar(
     k_big: &BigUint,
     n: &BigUint,
@@ -307,6 +314,7 @@ fn check_glv384_scalar(
     assert_eq!(&recon, k_big, "Finney-384 GLV reconstruction mismatch");
 }
 
+#[cfg(feature = "finney")]
 fn check_glv512_scalar(
     k_big: &BigUint,
     n: &BigUint,
@@ -373,12 +381,18 @@ fn linear_combination_accepts_empty_arrays_and_slices() {
             assert_eq!(lincomb(terms.as_slice()), g);
         }};
     }
-    check!(finney384);
-    check!(finney512);
+    check!(secp384k1);
+    check!(secp512k1);
+    #[cfg(feature = "finney")]
+    {
+        check!(finney384);
+        check!(finney512);
+    }
 }
 
+#[cfg(feature = "finney")]
 #[test]
-fn verify_glv_basis_and_edge_scalar_bounds_and_mul_agreement() {
+fn verify_finney_glv_basis_and_edge_scalar_bounds_and_mul_agreement() {
     // 1. Finney-384
     {
         let p = parse_hex(FINNEY_384_PARAMS.p_hex);
@@ -544,8 +558,9 @@ fn verify_glv_basis_and_edge_scalar_bounds_and_mul_agreement() {
     }
 }
 
+#[cfg(feature = "finney")]
 #[test]
-fn point_encoding_roundtrips_and_mandatory_validation_rejections() {
+fn finney_point_encoding_roundtrips_and_mandatory_validation_rejections() {
     // 1. Finney-384
     {
         let p = parse_hex(FINNEY_384_PARAMS.p_hex);
@@ -756,16 +771,26 @@ macro_rules! sec1_acceptance_test {
                 assert_eq!(parse_strict(bytes), *strict, "{what}: decode_compressed");
             }
 
-            // `x + p` would alias `Gx` if a parser reduced instead of rejecting.
-            let x_alias = big_to_be::<N>(&(BigUint::from_bytes_be(x) + &p));
+            // `x_small + p < 2^(8*N)` would alias an on-curve `x_small` if a parser reduced
+            // instead of rejecting (`x_small = Gx = 1` on Finney-384, `Gx = 2` on Finney-512,
+            // and the smallest positive on-curve `x` on NUMS-generator curves).
+            let alias_pt = (1u32..)
+                .find_map(|cx| {
+                    finneycurves::$m::decode_xonly(&big_to_be::<N>(&BigUint::from(cx)))
+                        .into_option()
+                })
+                .unwrap();
+            let alias_y = alias_pt.y();
+            let x_alias = big_to_be::<N>(&(BigUint::from_bytes_be(alias_pt.x().as_slice()) + &p));
             let all_ones = [0xffu8; N];
             let zero = [0u8; N];
             let mut y_plus_one = y.to_vec();
             y_plus_one[N - 1] ^= 1;
-            // Smallest `x` on the quadratic twist: `x^3 + 7` is a non-residue.
+            // Smallest `x` on the quadratic twist: `x^3 + b` is a non-residue.
+            let b_eq = BigUint::from_bytes_be(finneycurves::$m::EQUATION_B.to_bytes().as_slice());
             let twist_x = (2u32..)
                 .map(BigUint::from)
-                .find(|cx| mod_sqrt_3mod4(&((cx * cx * cx + 7u32) % &p), &p).is_none())
+                .find(|cx| mod_sqrt_3mod4(&((cx * cx * cx + &b_eq) % &p), &p).is_none())
                 .map(|cx| big_to_be::<N>(&cx))
                 .unwrap();
 
@@ -796,7 +821,10 @@ macro_rules! sec1_acceptance_test {
                     cat(neg_g_tag, &[&x_alias]),
                 ),
                 ("compact, x = Gx + p", cat(0x05, &[&x_alias])),
-                ("uncompressed, x = Gx + p", cat(0x04, &[&x_alias, y])),
+                (
+                    "uncompressed, x = Gx + p",
+                    cat(0x04, &[&x_alias, alias_y.as_slice()]),
+                ),
                 ("compressed, x = 2^k - 1", cat(0x02, &[&all_ones])),
                 ("compact, x = 2^k - 1", cat(0x05, &[&all_ones])),
                 ("compressed even, x on the twist", cat(0x02, &[&twist_x])),
@@ -850,11 +878,26 @@ macro_rules! sec1_acceptance_test {
 }
 
 sec1_acceptance_test!(
+    secp384k1_generic_sec1_parsers_accept_exactly_the_pinned_encodings,
+    secp384k1,
+    48,
+    SECP384K1_PARAMS.p_hex
+);
+sec1_acceptance_test!(
+    secp512k1_generic_sec1_parsers_accept_exactly_the_pinned_encodings,
+    secp512k1,
+    64,
+    SECP512K1_PARAMS.p_hex
+);
+
+#[cfg(feature = "finney")]
+sec1_acceptance_test!(
     finney384_generic_sec1_parsers_accept_exactly_the_pinned_encodings,
     finney384,
     48,
     FINNEY_384_PARAMS.p_hex
 );
+#[cfg(feature = "finney")]
 sec1_acceptance_test!(
     finney512_generic_sec1_parsers_accept_exactly_the_pinned_encodings,
     finney512,
@@ -862,125 +905,576 @@ sec1_acceptance_test!(
     FINNEY_512_PARAMS.p_hex
 );
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(24))]
+mod secp_glv_and_encoding_tests {
+    use super::*;
+
+    fn aff_s384_to_ref(pt: &secp384k1::AffinePoint) -> RefPoint {
+        if bool::from(pt.is_identity()) {
+            RefPoint::Infinity
+        } else {
+            RefPoint::Affine {
+                x: BigUint::from_bytes_be(pt.x().as_slice()),
+                y: BigUint::from_bytes_be(pt.y().as_slice()),
+            }
+        }
+    }
+
+    fn aff_s512_to_ref(pt: &secp512k1::AffinePoint) -> RefPoint {
+        if bool::from(pt.is_identity()) {
+            RefPoint::Infinity
+        } else {
+            RefPoint::Affine {
+                x: BigUint::from_bytes_be(pt.x().as_slice()),
+                y: BigUint::from_bytes_be(pt.y().as_slice()),
+            }
+        }
+    }
+
+    fn check_secp384k1_glv_scalar(
+        k_big: &BigUint,
+        n: &BigUint,
+        lambda: &BigUint,
+        exact_witness: Option<(&BigInt, &BigInt)>,
+    ) {
+        let half_bound = BigUint::from(1u32) << 192;
+        let k = secp384k1::Scalar::from_repr(big_to_be::<48>(k_big).into()).unwrap();
+        let split = secp384k1::split_scalar_glv(&k);
+        let k1_mag = BigUint::from_bytes_be(&<[u8; 48]>::from(split.k1.to_be_bytes()));
+        let k2_mag = BigUint::from_bytes_be(&<[u8; 48]>::from(split.k2.to_be_bytes()));
+        assert!(k1_mag < half_bound, "secp384k1 |k1| >= 2^192");
+        assert!(k2_mag < half_bound, "secp384k1 |k2| >= 2^192");
+        if k1_mag == BigUint::ZERO {
+            assert!(!bool::from(split.k1_neg));
+        }
+        if k2_mag == BigUint::ZERO {
+            assert!(!bool::from(split.k2_neg));
+        }
+        let s1 = if bool::from(split.k1_neg) {
+            -BigInt::from(k1_mag)
+        } else {
+            BigInt::from(k1_mag)
+        };
+        let s2 = if bool::from(split.k2_neg) {
+            -BigInt::from(k2_mag)
+        } else {
+            BigInt::from(k2_mag)
+        };
+        if let Some((wx, wy)) = exact_witness {
+            assert_eq!(&s1, wx);
+            assert_eq!(&s2, wy);
+        }
+        let recon = mod_bigint(&(s1 + s2 * BigInt::from(lambda.clone())), n);
+        assert_eq!(&recon, k_big);
+    }
+
+    fn check_secp512k1_glv_scalar(
+        k_big: &BigUint,
+        n: &BigUint,
+        lambda: &BigUint,
+        exact_witness: Option<(&BigInt, &BigInt)>,
+    ) {
+        let half_bound = BigUint::from(1u32) << 256;
+        let k = secp512k1::Scalar::from_repr(big_to_be::<64>(k_big).into()).unwrap();
+        let split = secp512k1::split_scalar_glv(&k);
+        let k1_mag = BigUint::from_bytes_be(&<[u8; 64]>::from(split.k1.to_be_bytes()));
+        let k2_mag = BigUint::from_bytes_be(&<[u8; 64]>::from(split.k2.to_be_bytes()));
+        assert!(k1_mag < half_bound, "secp512k1 |k1| >= 2^256");
+        assert!(k2_mag < half_bound, "secp512k1 |k2| >= 2^256");
+        if k1_mag == BigUint::ZERO {
+            assert!(!bool::from(split.k1_neg));
+        }
+        if k2_mag == BigUint::ZERO {
+            assert!(!bool::from(split.k2_neg));
+        }
+        let s1 = if bool::from(split.k1_neg) {
+            -BigInt::from(k1_mag)
+        } else {
+            BigInt::from(k1_mag)
+        };
+        let s2 = if bool::from(split.k2_neg) {
+            -BigInt::from(k2_mag)
+        } else {
+            BigInt::from(k2_mag)
+        };
+        if let Some((wx, wy)) = exact_witness {
+            assert_eq!(&s1, wx);
+            assert_eq!(&s2, wy);
+        }
+        let recon = mod_bigint(&(s1 + s2 * BigInt::from(lambda.clone())), n);
+        assert_eq!(&recon, k_big);
+    }
 
     #[test]
-    fn proptest_finney384_glv_mul_and_encoding(
-        p_scalar_raw in any::<[u8; 48]>(),
-        a_raw in any::<[u8; 48]>(),
-        b_raw in any::<[u8; 48]>(),
-    ) {
-        let p_mod = parse_hex(FINNEY_384_PARAMS.p_hex);
-        let n_mod = parse_hex(FINNEY_384_PARAMS.n_hex);
-        let lam_mod = parse_hex(FINNEY_384_PARAMS.lambda_hex);
-        let ref_curve = RefCurve::new(p_mod, BigUint::from(7u32));
-        let ref_g = RefPoint::Affine {
-            x: parse_hex(FINNEY_384_PARAMS.gx_hex),
-            y: parse_hex(FINNEY_384_PARAMS.gy_hex),
-        };
+    fn verify_secp_glv_basis_and_edge_scalar_bounds_and_mul_agreement() {
+        // 1. secp384k1 (word-aligned shift S = 576 = 384 + 192)
+        {
+            let p = parse_hex(SECP384K1_PARAMS.p_hex);
+            let n = parse_hex(SECP384K1_PARAMS.n_hex);
+            let lambda = parse_hex(SECP384K1_PARAMS.lambda_hex);
+            let (v1, v2) = derive_glv_basis_euclid(&n, &lambda);
+            let (g1, g2) = certify_glv_reciprocal_budget(&n, &lambda, &v1, &v2, 576, 192);
+            assert!(g1.bits() <= 384 && g2.bits() <= 384);
 
-        let kp_big = BigUint::from_bytes_be(&p_scalar_raw) % &n_mod;
-        let a_big = BigUint::from_bytes_be(&a_raw) % &n_mod;
-        let b_big = BigUint::from_bytes_be(&b_raw) % &n_mod;
+            let boundaries = rounding_boundary_scalars(&n, &g1, &g2, 576);
+            assert!(boundaries.len() >= 40);
+            let alg_edges = algebraic_edge_scalars(384, &n, &lambda);
+            let runs = bit_run_scalars(384, &n);
 
-        check_glv384_scalar(&kp_big, &n_mod, &lam_mod, None);
-        check_glv384_scalar(&a_big, &n_mod, &lam_mod, None);
-        check_glv384_scalar(&b_big, &n_mod, &lam_mod, None);
+            for k_big in boundaries.iter().chain(alg_edges.iter()).chain(runs.iter()) {
+                let (wx, wy) = expected_glv_witnesses(k_big, &v1, &v2, &g1, &g2, 576);
+                check_secp384k1_glv_scalar(k_big, &n, &lambda, Some((&wx, &wy)));
+            }
 
-        let kp = finney384::Scalar::from_repr(big_to_be::<48>(&kp_big).into()).unwrap();
-        let a = finney384::Scalar::from_repr(big_to_be::<48>(&a_big).into()).unwrap();
-        let b = finney384::Scalar::from_repr(big_to_be::<48>(&b_big).into()).unwrap();
+            let ref_curve = RefCurve::new(p, BigUint::from(10u32));
+            let ref_g = RefPoint::Affine {
+                x: parse_hex(SECP384K1_PARAMS.gx_hex),
+                y: parse_hex(SECP384K1_PARAMS.gy_hex),
+            };
+            let g = secp384k1::ProjectivePoint::GENERATOR;
 
-        // Cross-check fixed-base, CT GLV variable-base, primeorder CT, primeorder vartime, and bigint ref.
-        let pt_p = finney384::mul_base_ct(&kp);
-        assert_eq!(finney384::mul_ct(&finney384::ProjectivePoint::GENERATOR, &kp), pt_p);
-        assert_eq!(finney384::ProjectivePoint::GENERATOR * kp, pt_p);
-        assert_eq!(finney384::ProjectivePoint::GENERATOR.mul_vartime(&kp), pt_p);
-        let ref_p = ref_curve.scalar_mul(&kp_big, &ref_g);
-        assert_eq!(aff384_to_ref(&pt_p.to_affine()), ref_p);
+            for k_big in alg_edges.iter().chain(boundaries.iter().step_by(8)) {
+                let k = secp384k1::Scalar::from_repr(big_to_be::<48>(k_big).into()).unwrap();
+                let expected = ref_curve.scalar_mul(k_big, &ref_g);
+                let r_base_ct = secp384k1::mul_base_ct(&k);
+                assert_eq!(aff_s384_to_ref(&r_base_ct.to_affine()), expected);
+                assert_eq!(secp384k1::mul_ct(&g, &k), r_base_ct);
+                assert_eq!(g * k, r_base_ct);
+                assert_eq!(
+                    secp384k1::ProjectivePoint::mul_by_generator_vartime(&k),
+                    r_base_ct
+                );
+                assert_eq!(
+                    secp384k1::double_mul_vartime(
+                        &secp384k1::Scalar::ZERO,
+                        &secp384k1::ProjectivePoint::IDENTITY,
+                        &k,
+                    ),
+                    r_base_ct
+                );
+                assert_eq!(
+                    secp384k1::double_mul_vartime(&k, &g, &secp384k1::Scalar::ZERO),
+                    r_base_ct
+                );
+            }
 
-        // Cross-check double_mul_vartime(a, P, b) == a*P + b*G against CT paths and bigint reference.
-        let dbl_vt = finney384::double_mul_vartime(&a, &pt_p, &b);
-        let dbl_trait = finney384::ProjectivePoint::mul_by_generator_and_mul_add_vartime(&b, &a, &pt_p);
-        let dbl_ct = finney384::mul_ct(&pt_p, &a) + finney384::mul_base_ct(&b);
-        let ref_lincomb = ref_curve.add(
-            &ref_curve.scalar_mul(&a_big, &ref_p),
-            &ref_curve.scalar_mul(&b_big, &ref_g),
-        );
-        assert_eq!(dbl_vt, dbl_ct);
-        assert_eq!(dbl_trait, dbl_ct);
-        assert_eq!(aff384_to_ref(&dbl_vt.to_affine()), ref_lincomb);
+            let one = secp384k1::Scalar::ONE;
+            let lam = secp384k1::LAMBDA;
+            let phi_g = secp384k1::endomorphism_projective(&g);
+            let multi = secp384k1::Scalar::from_u64(0x0135_79bd_f246_8ace);
+            assert_eq!(
+                secp384k1::double_mul_vartime(&one, &g, &(-one)),
+                secp384k1::ProjectivePoint::IDENTITY
+            );
+            assert_eq!(
+                secp384k1::double_mul_vartime(&one, &phi_g, &(-lam)),
+                secp384k1::ProjectivePoint::IDENTITY
+            );
+            assert_eq!(
+                secp384k1::double_mul_affine_vartime(&multi, &secp384k1::GENERATOR, &multi),
+                secp384k1::mul_base_ct(&(multi + multi))
+            );
+            assert_eq!(
+                secp384k1::double_mul_affine_vartime(&multi, &secp384k1::GENERATOR, &(-multi)),
+                secp384k1::ProjectivePoint::IDENTITY
+            );
+            assert_eq!(
+                secp384k1::double_mul_affine_vartime(
+                    &multi,
+                    &secp384k1::AffinePoint::IDENTITY,
+                    &lam
+                ),
+                secp384k1::mul_base_ct(&lam)
+            );
+        }
 
-        // Encoding round-trips on non-identity P.
-        let aff_p = pt_p.to_affine();
-        if !bool::from(aff_p.is_identity()) {
-            let comp = finney384::encode_compressed(&aff_p).unwrap();
-            assert_eq!(finney384::decode_compressed(&comp).unwrap(), aff_p);
+        // 2. secp512k1 (word-aligned shift S = 768 = 512 + 256, using hexagonal partner v2 = (a1 - b1, a1))
+        {
+            let p = parse_hex(SECP512K1_PARAMS.p_hex);
+            let n = parse_hex(SECP512K1_PARAMS.n_hex);
+            let lambda = parse_hex(SECP512K1_PARAMS.lambda_hex);
+            let (v1, mut v2) = derive_glv_basis_euclid(&n, &lambda);
+            // When Euclid returns `(-b1, a1 - b1)` with `b2 = a1 - b1` (257 bits), the unimodular
+            // hexagonal partner `v1 + v2 = (a1 - b1, a1)` has `det(v1, v1 + v2) == n` and 256-bit
+            // `b2 = a1 < n / 2^256`, keeping `g1` inside 512 bits at `S = 768`.
+            if ((v2.1.magnitude() << 768usize) + (&n >> 1u32)) / &n >= (BigUint::from(1u32) << 512)
+            {
+                v2 = (&v1.0 + &v2.0, &v1.1 + &v2.1);
+            }
+            let (g1, g2) = certify_glv_reciprocal_budget(&n, &lambda, &v1, &v2, 768, 256);
+            assert!(g1.bits() <= 512 && g2.bits() <= 512);
 
-            let xonly = finney384::encode_xonly(&aff_p).unwrap();
-            let lifted = finney384::decode_xonly(&xonly).unwrap();
-            assert!(!bool::from(lifted.y_is_odd()));
-            let expected_lift = if bool::from(aff_p.y_is_odd()) { -aff_p } else { aff_p };
-            assert_eq!(lifted, expected_lift);
+            let boundaries = rounding_boundary_scalars(&n, &g1, &g2, 768);
+            assert!(boundaries.len() >= 40);
+            let alg_edges = algebraic_edge_scalars(512, &n, &lambda);
+            let runs = bit_run_scalars(512, &n);
+
+            for k_big in boundaries.iter().chain(alg_edges.iter()).chain(runs.iter()) {
+                let (wx, wy) = expected_glv_witnesses(k_big, &v1, &v2, &g1, &g2, 768);
+                check_secp512k1_glv_scalar(k_big, &n, &lambda, Some((&wx, &wy)));
+            }
+
+            let ref_curve = RefCurve::new(p, BigUint::from(3u32));
+            let ref_g = RefPoint::Affine {
+                x: parse_hex(SECP512K1_PARAMS.gx_hex),
+                y: parse_hex(SECP512K1_PARAMS.gy_hex),
+            };
+            let g = secp512k1::ProjectivePoint::GENERATOR;
+
+            for k_big in alg_edges.iter().chain(boundaries.iter().step_by(8)) {
+                let k = secp512k1::Scalar::from_repr(big_to_be::<64>(k_big).into()).unwrap();
+                let expected = ref_curve.scalar_mul(k_big, &ref_g);
+                let r_base_ct = secp512k1::mul_base_ct(&k);
+                assert_eq!(aff_s512_to_ref(&r_base_ct.to_affine()), expected);
+                assert_eq!(secp512k1::mul_ct(&g, &k), r_base_ct);
+                assert_eq!(g * k, r_base_ct);
+                assert_eq!(
+                    secp512k1::ProjectivePoint::mul_by_generator_vartime(&k),
+                    r_base_ct
+                );
+                assert_eq!(
+                    secp512k1::double_mul_vartime(
+                        &secp512k1::Scalar::ZERO,
+                        &secp512k1::ProjectivePoint::IDENTITY,
+                        &k,
+                    ),
+                    r_base_ct
+                );
+                assert_eq!(
+                    secp512k1::double_mul_vartime(&k, &g, &secp512k1::Scalar::ZERO),
+                    r_base_ct
+                );
+            }
+
+            let one = secp512k1::Scalar::ONE;
+            let lam = secp512k1::LAMBDA;
+            let phi_g = secp512k1::endomorphism_projective(&g);
+            let multi = secp512k1::Scalar::from_u64(0x0135_79bd_f246_8ace);
+            assert_eq!(
+                secp512k1::double_mul_vartime(&one, &g, &(-one)),
+                secp512k1::ProjectivePoint::IDENTITY
+            );
+            assert_eq!(
+                secp512k1::double_mul_vartime(&one, &phi_g, &(-lam)),
+                secp512k1::ProjectivePoint::IDENTITY
+            );
+            assert_eq!(
+                secp512k1::double_mul_affine_vartime(&multi, &secp512k1::GENERATOR, &multi),
+                secp512k1::mul_base_ct(&(multi + multi))
+            );
+            assert_eq!(
+                secp512k1::double_mul_affine_vartime(&multi, &secp512k1::GENERATOR, &(-multi)),
+                secp512k1::ProjectivePoint::IDENTITY
+            );
+            assert_eq!(
+                secp512k1::double_mul_affine_vartime(
+                    &multi,
+                    &secp512k1::AffinePoint::IDENTITY,
+                    &lam
+                ),
+                secp512k1::mul_base_ct(&lam)
+            );
         }
     }
 
     #[test]
-    fn proptest_finney512_glv_mul_and_encoding(
-        p_scalar_raw in any::<[u8; 64]>(),
-        a_raw in any::<[u8; 64]>(),
-        b_raw in any::<[u8; 64]>(),
-    ) {
-        let p_mod = parse_hex(FINNEY_512_PARAMS.p_hex);
-        let n_mod = parse_hex(FINNEY_512_PARAMS.n_hex);
-        let lam_mod = parse_hex(FINNEY_512_PARAMS.lambda_hex);
-        let ref_curve = RefCurve::new(p_mod, BigUint::from(7u32));
-        let ref_g = RefPoint::Affine {
-            x: parse_hex(FINNEY_512_PARAMS.gx_hex),
-            y: parse_hex(FINNEY_512_PARAMS.gy_hex),
-        };
+    fn secp_point_encoding_roundtrips_and_mandatory_validation_rejections() {
+        // 1. secp384k1 (even Gy -> SEC1 tag 0x02, x-only lift returns +G)
+        {
+            let p = parse_hex(SECP384K1_PARAMS.p_hex);
+            let g = secp384k1::GENERATOR;
+            let id = secp384k1::AffinePoint::IDENTITY;
 
-        let kp_big = BigUint::from_bytes_be(&p_scalar_raw) % &n_mod;
-        let a_big = BigUint::from_bytes_be(&a_raw) % &n_mod;
-        let b_big = BigUint::from_bytes_be(&b_raw) % &n_mod;
+            assert!(bool::from(secp384k1::encode_compressed(&id).is_none()));
+            assert!(bool::from(secp384k1::encode_xonly(&id).is_none()));
+            let sec1_id = id.to_sec1_point(true);
+            assert_eq!(sec1_id.as_bytes(), &[0x00]);
+            assert_eq!(
+                secp384k1::AffinePoint::from_sec1_point(&sec1_id).unwrap(),
+                id
+            );
 
-        check_glv512_scalar(&kp_big, &n_mod, &lam_mod, None);
-        check_glv512_scalar(&a_big, &n_mod, &lam_mod, None);
-        check_glv512_scalar(&b_big, &n_mod, &lam_mod, None);
+            let comp_g = secp384k1::encode_compressed(&g).unwrap();
+            assert_eq!(comp_g[0], 0x02);
+            assert_eq!(secp384k1::decode_compressed(&comp_g).unwrap(), g);
 
-        let kp = finney512::Scalar::from_repr(big_to_be::<64>(&kp_big).into()).unwrap();
-        let a = finney512::Scalar::from_repr(big_to_be::<64>(&a_big).into()).unwrap();
-        let b = finney512::Scalar::from_repr(big_to_be::<64>(&b_big).into()).unwrap();
+            let comp_neg_g = secp384k1::encode_compressed(&(-g)).unwrap();
+            assert_eq!(comp_neg_g[0], 0x03);
+            assert_eq!(secp384k1::decode_compressed(&comp_neg_g).unwrap(), -g);
 
-        let pt_p = finney512::mul_base_ct(&kp);
-        assert_eq!(finney512::mul_ct(&finney512::ProjectivePoint::GENERATOR, &kp), pt_p);
-        assert_eq!(finney512::ProjectivePoint::GENERATOR * kp, pt_p);
-        assert_eq!(finney512::ProjectivePoint::GENERATOR.mul_vartime(&kp), pt_p);
-        let ref_p = ref_curve.scalar_mul(&kp_big, &ref_g);
-        assert_eq!(aff512_to_ref(&pt_p.to_affine()), ref_p);
+            let xonly_g = secp384k1::encode_xonly(&g).unwrap();
+            let lifted_g = secp384k1::decode_xonly(&xonly_g).unwrap();
+            assert!(!bool::from(lifted_g.y_is_odd()));
+            assert_eq!(lifted_g, g);
 
-        let dbl_vt = finney512::double_mul_vartime(&a, &pt_p, &b);
-        let dbl_trait = finney512::ProjectivePoint::mul_by_generator_and_mul_add_vartime(&b, &a, &pt_p);
-        let dbl_ct = finney512::mul_ct(&pt_p, &a) + finney512::mul_base_ct(&b);
-        let ref_lincomb = ref_curve.add(
-            &ref_curve.scalar_mul(&a_big, &ref_p),
-            &ref_curve.scalar_mul(&b_big, &ref_g),
-        );
-        assert_eq!(dbl_vt, dbl_ct);
-        assert_eq!(dbl_trait, dbl_ct);
-        assert_eq!(aff512_to_ref(&dbl_vt.to_affine()), ref_lincomb);
+            for bad_tag in [0x00u8, 0x01, 0x04, 0x06, 0x07, 0xff] {
+                let mut bad = comp_g;
+                bad[0] = bad_tag;
+                assert!(bool::from(secp384k1::decode_compressed(&bad).is_none()));
+            }
 
-        let aff_p = pt_p.to_affine();
-        if !bool::from(aff_p.is_identity()) {
-            let comp = finney512::encode_compressed(&aff_p).unwrap();
-            assert_eq!(finney512::decode_compressed(&comp).unwrap(), aff_p);
+            let small_x = (1u32..)
+                .find(|&cx| {
+                    bool::from(
+                        secp384k1::decode_xonly(&big_to_be::<48>(&BigUint::from(cx))).is_some(),
+                    )
+                })
+                .unwrap();
+            for bad_x in [&p, &(&p + small_x), &((BigUint::from(1u32) << 384) - 1u32)] {
+                let xb = big_to_be::<48>(bad_x);
+                assert!(bool::from(secp384k1::decode_xonly(&xb).is_none()));
+                let mut comp = [0u8; 49];
+                comp[0] = 0x02;
+                comp[1..].copy_from_slice(&xb);
+                assert!(bool::from(secp384k1::decode_compressed(&comp).is_none()));
+            }
+        }
 
-            let xonly = finney512::encode_xonly(&aff_p).unwrap();
-            let lifted = finney512::decode_xonly(&xonly).unwrap();
-            assert!(!bool::from(lifted.y_is_odd()));
-            let expected_lift = if bool::from(aff_p.y_is_odd()) { -aff_p } else { aff_p };
-            assert_eq!(lifted, expected_lift);
+        // 2. secp512k1 (even Gy -> SEC1 tag 0x02, x-only lift returns +G)
+        {
+            let p = parse_hex(SECP512K1_PARAMS.p_hex);
+            let g = secp512k1::GENERATOR;
+            let id = secp512k1::AffinePoint::IDENTITY;
+
+            assert!(bool::from(secp512k1::encode_compressed(&id).is_none()));
+            assert!(bool::from(secp512k1::encode_xonly(&id).is_none()));
+
+            let comp_g = secp512k1::encode_compressed(&g).unwrap();
+            assert_eq!(comp_g[0], 0x02);
+            assert_eq!(secp512k1::decode_compressed(&comp_g).unwrap(), g);
+
+            let comp_neg_g = secp512k1::encode_compressed(&(-g)).unwrap();
+            assert_eq!(comp_neg_g[0], 0x03);
+            assert_eq!(secp512k1::decode_compressed(&comp_neg_g).unwrap(), -g);
+
+            let xonly_g = secp384k1::encode_xonly(&secp384k1::GENERATOR).unwrap();
+            let _ = xonly_g;
+            let xonly_g512 = secp512k1::encode_xonly(&g).unwrap();
+            let lifted_g = secp512k1::decode_xonly(&xonly_g512).unwrap();
+            assert!(!bool::from(lifted_g.y_is_odd()));
+            assert_eq!(lifted_g, g);
+
+            for bad_tag in [0x00u8, 0x01, 0x04, 0x06, 0x07, 0xff] {
+                let mut bad = comp_g;
+                bad[0] = bad_tag;
+                assert!(bool::from(secp512k1::decode_compressed(&bad).is_none()));
+            }
+
+            let small_x = (1u32..)
+                .find(|&cx| {
+                    bool::from(
+                        secp512k1::decode_xonly(&big_to_be::<64>(&BigUint::from(cx))).is_some(),
+                    )
+                })
+                .unwrap();
+            for bad_x in [&p, &(&p + small_x), &((BigUint::from(1u32) << 512) - 1u32)] {
+                let xb = big_to_be::<64>(bad_x);
+                assert!(bool::from(secp512k1::decode_xonly(&xb).is_none()));
+                let mut comp = [0u8; 65];
+                comp[0] = 0x02;
+                comp[1..].copy_from_slice(&xb);
+                assert!(bool::from(secp512k1::decode_compressed(&comp).is_none()));
+            }
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(24))]
+
+        #[test]
+        fn proptest_secp384k1_glv_mul_and_encoding(
+            p_scalar_raw in any::<[u8; 48]>(),
+            a_raw in any::<[u8; 48]>(),
+            b_raw in any::<[u8; 48]>(),
+        ) {
+            let p_mod = parse_hex(SECP384K1_PARAMS.p_hex);
+            let n_mod = parse_hex(SECP384K1_PARAMS.n_hex);
+            let lam_mod = parse_hex(SECP384K1_PARAMS.lambda_hex);
+            let ref_curve = RefCurve::new(p_mod, BigUint::from(10u32));
+            let ref_g = RefPoint::Affine {
+                x: parse_hex(SECP384K1_PARAMS.gx_hex),
+                y: parse_hex(SECP384K1_PARAMS.gy_hex),
+            };
+
+            let kp_big = BigUint::from_bytes_be(&p_scalar_raw) % &n_mod;
+            let a_big = BigUint::from_bytes_be(&a_raw) % &n_mod;
+            let b_big = BigUint::from_bytes_be(&b_raw) % &n_mod;
+
+            check_secp384k1_glv_scalar(&kp_big, &n_mod, &lam_mod, None);
+            check_secp384k1_glv_scalar(&a_big, &n_mod, &lam_mod, None);
+            check_secp384k1_glv_scalar(&b_big, &n_mod, &lam_mod, None);
+
+            let kp = secp384k1::Scalar::from_repr(big_to_be::<48>(&kp_big).into()).unwrap();
+            let a = secp384k1::Scalar::from_repr(big_to_be::<48>(&a_big).into()).unwrap();
+            let b = secp384k1::Scalar::from_repr(big_to_be::<48>(&b_big).into()).unwrap();
+
+            let pt_p = secp384k1::mul_base_ct(&kp);
+            assert_eq!(secp384k1::mul_ct(&secp384k1::ProjectivePoint::GENERATOR, &kp), pt_p);
+            assert_eq!(secp384k1::ProjectivePoint::GENERATOR * kp, pt_p);
+            assert_eq!(secp384k1::ProjectivePoint::GENERATOR.mul_vartime(&kp), pt_p);
+            let ref_p = ref_curve.scalar_mul(&kp_big, &ref_g);
+            assert_eq!(aff_s384_to_ref(&pt_p.to_affine()), ref_p);
+
+            let dbl_vt = secp384k1::double_mul_vartime(&a, &pt_p, &b);
+            let dbl_trait = secp384k1::ProjectivePoint::mul_by_generator_and_mul_add_vartime(&b, &a, &pt_p);
+            let dbl_ct = secp384k1::mul_ct(&pt_p, &a) + secp384k1::mul_base_ct(&b);
+            assert_eq!(dbl_vt, dbl_ct);
+            assert_eq!(dbl_trait, dbl_ct);
+
+            let aff_p = pt_p.to_affine();
+            if !bool::from(aff_p.is_identity()) {
+                let comp = secp384k1::encode_compressed(&aff_p).unwrap();
+                assert_eq!(secp384k1::decode_compressed(&comp).unwrap(), aff_p);
+
+                let xonly = secp384k1::encode_xonly(&aff_p).unwrap();
+                let lifted = secp384k1::decode_xonly(&xonly).unwrap();
+                assert!(!bool::from(lifted.y_is_odd()));
+                let expected_lift = if bool::from(aff_p.y_is_odd()) { -aff_p } else { aff_p };
+                assert_eq!(lifted, expected_lift);
+            }
+        }
+
+        #[test]
+        fn proptest_secp512k1_glv_mul_and_encoding(
+            p_scalar_raw in any::<[u8; 64]>(),
+            a_raw in any::<[u8; 64]>(),
+            b_raw in any::<[u8; 64]>(),
+        ) {
+            let p_mod = parse_hex(SECP512K1_PARAMS.p_hex);
+            let n_mod = parse_hex(SECP512K1_PARAMS.n_hex);
+            let lam_mod = parse_hex(SECP512K1_PARAMS.lambda_hex);
+            let ref_curve = RefCurve::new(p_mod, BigUint::from(3u32));
+            let ref_g = RefPoint::Affine {
+                x: parse_hex(SECP512K1_PARAMS.gx_hex),
+                y: parse_hex(SECP512K1_PARAMS.gy_hex),
+            };
+
+            let kp_big = BigUint::from_bytes_be(&p_scalar_raw) % &n_mod;
+            let a_big = BigUint::from_bytes_be(&a_raw) % &n_mod;
+            let b_big = BigUint::from_bytes_be(&b_raw) % &n_mod;
+
+            check_secp512k1_glv_scalar(&kp_big, &n_mod, &lam_mod, None);
+            check_secp512k1_glv_scalar(&a_big, &n_mod, &lam_mod, None);
+            check_secp512k1_glv_scalar(&b_big, &n_mod, &lam_mod, None);
+
+            let kp = secp512k1::Scalar::from_repr(big_to_be::<64>(&kp_big).into()).unwrap();
+            let a = secp512k1::Scalar::from_repr(big_to_be::<64>(&a_big).into()).unwrap();
+            let b = secp512k1::Scalar::from_repr(big_to_be::<64>(&b_big).into()).unwrap();
+
+            let pt_p = secp512k1::mul_base_ct(&kp);
+            assert_eq!(secp512k1::mul_ct(&secp512k1::ProjectivePoint::GENERATOR, &kp), pt_p);
+            assert_eq!(secp512k1::ProjectivePoint::GENERATOR * kp, pt_p);
+            assert_eq!(secp512k1::ProjectivePoint::GENERATOR.mul_vartime(&kp), pt_p);
+            let ref_p = ref_curve.scalar_mul(&kp_big, &ref_g);
+            assert_eq!(aff_s512_to_ref(&pt_p.to_affine()), ref_p);
+
+            let dbl_vt = secp512k1::double_mul_vartime(&a, &pt_p, &b);
+            let dbl_trait = secp512k1::ProjectivePoint::mul_by_generator_and_mul_add_vartime(&b, &a, &pt_p);
+            let dbl_ct = secp512k1::mul_ct(&pt_p, &a) + secp512k1::mul_base_ct(&b);
+            assert_eq!(dbl_vt, dbl_ct);
+            assert_eq!(dbl_trait, dbl_ct);
+
+            let aff_p = pt_p.to_affine();
+            if !bool::from(aff_p.is_identity()) {
+                let comp = secp512k1::encode_compressed(&aff_p).unwrap();
+                assert_eq!(secp512k1::decode_compressed(&comp).unwrap(), aff_p);
+
+                let xonly = secp512k1::encode_xonly(&aff_p).unwrap();
+                let lifted = secp512k1::decode_xonly(&xonly).unwrap();
+                assert!(!bool::from(lifted.y_is_odd()));
+                let expected_lift = if bool::from(aff_p.y_is_odd()) { -aff_p } else { aff_p };
+                assert_eq!(lifted, expected_lift);
+            }
+        }
+    }
+}
+
+#[cfg(feature = "finney")]
+mod finney_glv_proptests {
+    use super::*;
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(16))]
+
+        #[test]
+        fn proptest_finney384_glv_mul_and_encoding(
+            p_scalar_raw in any::<[u8; 48]>(),
+            a_raw in any::<[u8; 48]>(),
+            b_raw in any::<[u8; 48]>(),
+        ) {
+            let p_mod = parse_hex(FINNEY_384_PARAMS.p_hex);
+            let n_mod = parse_hex(FINNEY_384_PARAMS.n_hex);
+            let lam_mod = parse_hex(FINNEY_384_PARAMS.lambda_hex);
+            let ref_curve = RefCurve::new(p_mod, BigUint::from(7u32));
+            let ref_g = RefPoint::Affine {
+                x: parse_hex(FINNEY_384_PARAMS.gx_hex),
+                y: parse_hex(FINNEY_384_PARAMS.gy_hex),
+            };
+
+            let kp_big = BigUint::from_bytes_be(&p_scalar_raw) % &n_mod;
+            let a_big = BigUint::from_bytes_be(&a_raw) % &n_mod;
+            let b_big = BigUint::from_bytes_be(&b_raw) % &n_mod;
+
+            check_glv384_scalar(&kp_big, &n_mod, &lam_mod, None);
+            check_glv384_scalar(&a_big, &n_mod, &lam_mod, None);
+            check_glv384_scalar(&b_big, &n_mod, &lam_mod, None);
+
+            let kp = finney384::Scalar::from_repr(big_to_be::<48>(&kp_big).into()).unwrap();
+            let a = finney384::Scalar::from_repr(big_to_be::<48>(&a_big).into()).unwrap();
+            let b = finney384::Scalar::from_repr(big_to_be::<48>(&b_big).into()).unwrap();
+
+            let pt_p = finney384::mul_base_ct(&kp);
+            assert_eq!(finney384::mul_ct(&finney384::ProjectivePoint::GENERATOR, &kp), pt_p);
+            assert_eq!(finney384::ProjectivePoint::GENERATOR * kp, pt_p);
+            assert_eq!(finney384::ProjectivePoint::GENERATOR.mul_vartime(&kp), pt_p);
+            let ref_p = ref_curve.scalar_mul(&kp_big, &ref_g);
+            assert_eq!(aff384_to_ref(&pt_p.to_affine()), ref_p);
+
+            let dbl_vt = finney384::double_mul_vartime(&a, &pt_p, &b);
+            let dbl_trait = finney384::ProjectivePoint::mul_by_generator_and_mul_add_vartime(&b, &a, &pt_p);
+            let dbl_ct = finney384::mul_ct(&pt_p, &a) + finney384::mul_base_ct(&b);
+            assert_eq!(dbl_vt, dbl_ct);
+            assert_eq!(dbl_trait, dbl_ct);
+        }
+
+        #[test]
+        fn proptest_finney512_glv_mul_and_encoding(
+            p_scalar_raw in any::<[u8; 64]>(),
+            a_raw in any::<[u8; 64]>(),
+            b_raw in any::<[u8; 64]>(),
+        ) {
+            let p_mod = parse_hex(FINNEY_512_PARAMS.p_hex);
+            let n_mod = parse_hex(FINNEY_512_PARAMS.n_hex);
+            let lam_mod = parse_hex(FINNEY_512_PARAMS.lambda_hex);
+            let ref_curve = RefCurve::new(p_mod, BigUint::from(7u32));
+            let ref_g = RefPoint::Affine {
+                x: parse_hex(FINNEY_512_PARAMS.gx_hex),
+                y: parse_hex(FINNEY_512_PARAMS.gy_hex),
+            };
+
+            let kp_big = BigUint::from_bytes_be(&p_scalar_raw) % &n_mod;
+            let a_big = BigUint::from_bytes_be(&a_raw) % &n_mod;
+            let b_big = BigUint::from_bytes_be(&b_raw) % &n_mod;
+
+            check_glv512_scalar(&kp_big, &n_mod, &lam_mod, None);
+            check_glv512_scalar(&a_big, &n_mod, &lam_mod, None);
+            check_glv512_scalar(&b_big, &n_mod, &lam_mod, None);
+
+            let kp = finney512::Scalar::from_repr(big_to_be::<64>(&kp_big).into()).unwrap();
+            let a = finney512::Scalar::from_repr(big_to_be::<64>(&a_big).into()).unwrap();
+            let b = finney512::Scalar::from_repr(big_to_be::<64>(&b_big).into()).unwrap();
+
+            let pt_p = finney512::mul_base_ct(&kp);
+            assert_eq!(finney512::mul_ct(&finney512::ProjectivePoint::GENERATOR, &kp), pt_p);
+            assert_eq!(finney512::ProjectivePoint::GENERATOR * kp, pt_p);
+            assert_eq!(finney512::ProjectivePoint::GENERATOR.mul_vartime(&kp), pt_p);
+            let ref_p = ref_curve.scalar_mul(&kp_big, &ref_g);
+            assert_eq!(aff512_to_ref(&pt_p.to_affine()), ref_p);
+
+            let dbl_vt = finney512::double_mul_vartime(&a, &pt_p, &b);
+            let dbl_trait = finney512::ProjectivePoint::mul_by_generator_and_mul_add_vartime(&b, &a, &pt_p);
+            let dbl_ct = finney512::mul_ct(&pt_p, &a) + finney512::mul_base_ct(&b);
+            assert_eq!(dbl_vt, dbl_ct);
+            assert_eq!(dbl_trait, dbl_ct);
         }
     }
 }

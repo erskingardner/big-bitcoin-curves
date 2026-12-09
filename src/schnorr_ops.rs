@@ -1,22 +1,27 @@
 //! BIP-340-style Schnorr signatures, x-only Taproot key tweaking, and zero-`alloc` batch
-//! verification instantiated for [`crate::finney384::schnorr`] (`SHA-384`, 48B keys, 96B sigs)
-//! and [`crate::finney512::schnorr`] (`SHA-512`, 64B keys, 128B sigs).
+//! verification instantiated for [`crate::secp384k1::schnorr`] (`SHA-384`, 48B keys, 96B sigs)
+//! and [`crate::secp512k1::schnorr`] (`SHA-512`, 64B keys, 128B sigs), plus `finney384` /
+//! `finney512` under `--features finney`.
 //!
 //! # Interoperability & Specification Status
 //!
 //! - **Core Schnorr signing & verification (`SigningKey`, `VerifyingKey`, `Signature`):**
-//!   **Upstream-verified** against `github.com/roasbeef/finneycurves` (`"secp384k1/{aux,nonce,challenge}"`
-//!   over `SHA-384` and `"secp512k1/{aux,nonce,challenge}"` over `SHA-512`, arbitrary-length raw
-//!   messages, and zero-aux masking when `aux == None`).
+//!   **Upstream-verified** against `callebtc/secp384k1` & `callebtc/libsecp512k1` on the default
+//!   `secp384k1` / `secp512k1` curves (`"BIP0340-{384,512}/{aux,nonce,challenge}"`), and against
+//!   `roasbeef/finneycurves` on `finney384` / `finney512` (`"secp{384,512}k1/{aux,nonce,challenge}"`),
+//!   with arbitrary-length raw messages and zero-aux masking when `aux == None` (see each curve's
+//!   `SPEC_STATUS` and `NIL_AUX_RULE`).
 //! - **X-only key tweaking (`tweak_add`) & batch verification (`verify_batch`):**
 //!   Algebraically determined by BIP-340 / BIP-341; batch verification's internal randomizer tag
-//!   ([`BATCH_TAG_DRAFT`]) affects only internal verifier weights and has zero wire-format impact.
+//!   (`BATCH_TAG`) affects only internal verifier weights and has zero wire-format impact.
 
 macro_rules! impl_schnorr {
     (
         hasher: $hasher:ty,
         field_bytes_len: $field_len:expr,
         sig_bytes_len: $sig_len:expr,
+        spec_status: $spec_status:expr,
+        nil_aux_rule: $nil_aux_rule:expr,
         aux_tag: $aux_tag:expr,
         nonce_tag: $nonce_tag:expr,
         challenge_tag: $challenge_tag:expr,
@@ -49,19 +54,25 @@ macro_rules! impl_schnorr {
         };
 
         /// Specification status of the core Schnorr wire format & tagged hashes.
-        pub const SPEC_STATUS: &str = "upstream-verified (github.com/roasbeef/finneycurves)";
+        pub const SPEC_STATUS: &str = $spec_status;
 
-        /// Domain-separation tag for auxiliary signing randomness (`"secp384k1/aux"` or `"secp512k1/aux"`).
+        /// Specification of the deterministic (`aux == None`) auxiliary-randomness rule.
+        pub const NIL_AUX_RULE: &str = $nil_aux_rule;
+
+        /// Domain-separation tag for auxiliary signing randomness.
         pub const AUX_TAG: &str = $aux_tag;
 
-        /// Domain-separation tag for deterministic/hedged nonce derivation (`"secp384k1/nonce"` or `"secp512k1/nonce"`).
+        /// Domain-separation tag for deterministic/hedged nonce derivation.
         pub const NONCE_TAG: &str = $nonce_tag;
 
-        /// Domain-separation tag for Fiat-Shamir challenge derivation (`"secp384k1/challenge"` or `"secp512k1/challenge"`).
+        /// Domain-separation tag for Fiat-Shamir challenge derivation.
         pub const CHALLENGE_TAG: &str = $challenge_tag;
 
-        /// Internal batch-verification transcript PRNG tag (**draft `finneycurves-rs`**; verifier-internal only).
-        pub const BATCH_TAG_DRAFT: &str = $batch_tag;
+        /// Internal batch-verification transcript PRNG tag (verifier-internal only).
+        pub const BATCH_TAG: &str = $batch_tag;
+
+        /// Alias for [`BATCH_TAG`].
+        pub const BATCH_TAG_DRAFT: &str = BATCH_TAG;
 
         const AUX_TAG_DIGEST: [u8; $field_len] = $aux_digest;
         const NONCE_TAG_DIGEST: [u8; $field_len] = $nonce_digest;
@@ -86,13 +97,13 @@ macro_rules! impl_schnorr {
             st
         }
 
-        /// Serialized Schnorr signature byte array (`96` bytes on Finney-384; `128` bytes on Finney-512).
+        /// Serialized Schnorr signature byte array (`96` bytes for 384-bit curves; `128` bytes for 512-bit curves).
         pub type SignatureBytes = [u8; $sig_len];
 
         /// BIP-340-style Schnorr signature `(r, s)` (`R_x || s`).
         ///
         /// Accepts any canonical `0 <= r < p` and `0 <= s < n` (unlike `k256::schnorr`, `s == 0`
-        /// is permitted in accordance with BIP-340 and `roasbeef/finneycurves`).
+        /// is permitted in accordance with BIP-340 and the upstream C/Go reference implementations).
         #[derive(Copy, Clone, Debug)]
         pub struct Signature {
             r: FieldElement,
@@ -220,7 +231,7 @@ macro_rules! impl_schnorr {
             /// point `(x, y)` with **even** `y`.
             ///
             /// # Errors
-            /// Returns [`Error`] if `x >= p` or `x^3 + 7` is non-square in `F_p` (rejecting
+            /// Returns [`Error`] if `x >= p` or `x^3 + b` is non-square in `F_p` (rejecting
             /// points on the quadratic twist).
             pub fn from_bytes(x_bytes: &[u8; $field_len]) -> Result<Self> {
                 let point = decode_xonly(x_bytes).into_option().ok_or_else(Error::new)?;
@@ -279,9 +290,7 @@ macro_rules! impl_schnorr {
                 &self.point
             }
 
-            /// Verify a Schnorr signature over `msg`.
-            ///
-            /// Matches `roasbeef/finneycurves` `PublicKey.Verify(msg, &sig)` bit-for-bit.
+            /// Verify a Schnorr signature over `msg` (interoperability status: [`SPEC_STATUS`]).
             ///
             /// # Errors
             /// Returns [`Error`] if the signature is invalid.
@@ -391,7 +400,7 @@ macro_rules! impl_schnorr {
         /// BIP-340-style Schnorr signing key.
         ///
         /// Stores both the original input secret scalar `d` (so [`Self::to_bytes`] round-trips
-        /// `d` losslessly even when `(d * G).y` is odd, such as `d = 1` on Finney-384) and the
+        /// `d` losslessly even when `(d * G).y` is odd) and the
         /// even-`y`-adjusted signing scalar `d'` (`(d' * G).y` even). Both scalars are wiped on drop.
         #[derive(Clone)]
         pub struct SigningKey {
@@ -454,9 +463,8 @@ macro_rules! impl_schnorr {
                 &self.verifying_key
             }
 
-            /// Sign a multi-chunk message with explicit auxiliary randomness `aux_rand`.
-            ///
-            /// Matches `roasbeef/finneycurves` `PrivateKey.Sign(msg, &aux)` bit-for-bit.
+            /// Sign a multi-chunk message with explicit auxiliary randomness `aux_rand`
+            /// (interoperability status: [`SPEC_STATUS`]).
             ///
             /// Like `libsecp256k1`'s `secp256k1_schnorrsig_sign32`, this does **not** verify the
             /// signature before returning it, in any build profile. Callers that want the
@@ -589,9 +597,8 @@ macro_rules! impl_schnorr {
                 Ok(sig)
             }
 
-            /// Deterministic Schnorr signature using all-zero `aux_rand = [0u8; BYTE_SIZE]`.
-            ///
-            /// Matches `roasbeef/finneycurves` `PrivateKey.Sign(msg, nil)` bit-for-bit.
+            /// Deterministic Schnorr signature using all-zero `aux_rand = [0u8; BYTE_SIZE]`
+            /// (see [`NIL_AUX_RULE`] and [`SPEC_STATUS`]).
             ///
             /// # Errors
             /// Returns [`Error`] if the derived nonce is zero.
@@ -766,7 +773,7 @@ macro_rules! impl_schnorr {
         /// of libsecp256k1's `ecmult_multi_var` (GLV + width-5 w-NAF per point), taken four
         /// signatures at a time so that those eight points share one doubling chain; the
         /// generator term is a single fixed-base multiplication at the end. Working memory is
-        /// a fixed stack buffer of about 10 KiB (Finney-384) / 14 KiB (Finney-512) regardless
+        /// a fixed stack buffer of about 10 KiB (384-bit) / 14 KiB (512-bit) regardless
         /// of the batch size.
         ///
         /// A failing batch only says that at least one signature is invalid; verify the
@@ -792,7 +799,7 @@ macro_rules! impl_schnorr {
             }
 
             // Bind transcript + caller `rand_seed` into a single `FIELD_LEN`-byte CSPRNG key.
-            let mut tr = tagged_hash_new(BATCH_TAG_DRAFT.as_bytes());
+            let mut tr = tagged_hash_new(BATCH_TAG.as_bytes());
             tr.update(rand_seed);
             for item in items {
                 tr.update(&item.verifying_key.x_bytes);

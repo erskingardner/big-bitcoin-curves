@@ -1,4 +1,5 @@
-"""Replay six ECPP certificates, optionally also the upstream Lean parameter proofs."""
+"""Replay twelve ECPP certificates across secp384k1, secp512k1, Finney-384 and Finney-512,
+and optionally replay the upstream Lean parameter proofs for Finney-384 and Finney-512."""
 
 import argparse
 import csv
@@ -12,29 +13,36 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 UPSTREAM = "41a059df945280752bc9578a394bfcdfa5e3d534"
 ALLOWED_AXIOMS = {"propext", "Classical.choice", "Quot.sound"}
+PARI_CURVES = (
+    ("secp384k1", "secp384k1"),
+    ("secp512k1", "secp512k1"),
+    ("finney384", "384"),
+    ("finney512", "512"),
+)
 
 
-def parameters(width):
-    data = json.loads((ROOT / "vectors" / f"finney{width}_v1.json").read_text())["parameters"]
+def parameters(curve):
+    name = f"finney{curve}" if isinstance(curve, int) else curve
+    data = json.loads((ROOT / "vectors" / f"{name}_v1.json").read_text())["parameters"]
     return {key: int(data[key], 16) for key in ("p", "n", "b", "gx", "gy", "beta", "lambda")}
 
 
-def field_generator(width, file):
-    source = (ROOT / "src" / f"finney{width}" / file).read_text()
+def field_generator(curve, file):
+    source = (ROOT / "src" / curve / file).read_text()
     declared = set(re.findall(r"^\s*multiplicative_generator:\s*(\d+),", source, re.MULTILINE))
     if len(declared) != 1:
-        raise ValueError(f"expected all field backends to declare one generator in {file}")
+        raise ValueError(f"expected all field backends to declare one generator in {curve}/{file}")
     return int(declared.pop())
 
 
 def check_pari():
     calls = ['read("parameters.gp")']
-    for width in (384, 512):
-        v = parameters(width)
+    for curve, cert_prefix in PARI_CURVES:
+        v = parameters(curve)
         args = ", ".join(str(v[key]) for key in ("p", "n", "b", "gx", "gy", "beta", "lambda"))
-        base = field_generator(width, "field.rs")
-        scalar = field_generator(width, "scalar.rs")
-        calls.append(f"checkcurve({width}, {args}, {base}, {scalar})")
+        base = field_generator(curve, "field.rs")
+        scalar = field_generator(curve, "scalar.rs")
+        calls.append(f'checkcurve("{cert_prefix}", {args}, {base}, {scalar})')
     # GP can recover from a parser error at the next input line. Require the completion
     # marker as well as a successful process exit, including when a certificate is missing.
     program = (
@@ -72,7 +80,7 @@ def check_selection(checkout):
                         and row["twist_rem_prime"] == "true"
                     ):
                         matches.append(c)
-        expected = 2**width - parameters(width)["p"]
+        expected = 2**width - parameters(f"finney{width}")["p"]
         if not matches or len(set(matches)) != len(matches) or min(matches) != expected:
             raise ValueError(f"Rust modulus for Finney-{width} differs from first qualifying row")
         print(
@@ -125,7 +133,7 @@ def check_lean(checkout):
     source = ["import K384.Main", "import K512.Curve"]
     names = []
     for width, ns in ((384, "K384.Main"), (512, "K512")):
-        v = parameters(width)
+        v = parameters(f"finney{width}")
         v["m"] = (2 * (v["p"] + 1) - v["n"]) // 3
         for key in ("p", "n", "m", "gx", "gy"):
             source.append(f"example : {ns}.{key} = {hex(v[key])} := rfl")

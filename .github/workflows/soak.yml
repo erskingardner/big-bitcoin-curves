@@ -85,5 +85,5 @@ jobs:
           DUDECT_SCALE: ${{ inputs.dudect_scale || '25' }}
         run: |
           grep -m1 'model name' /proc/cpuinfo 2>/dev/null || sysctl -n machdep.cpu.brand_string || true
-          cargo run --locked --release --example ct_dudect -- \
+          cargo run --locked --release --features finney --example ct_dudect -- \
             --enable-dit --scale "$DUDECT_SCALE" --retries 2 ${{ matrix.os != 'ubuntu-latest' && '--strict' || '' }}

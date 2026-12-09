@@ -1,11 +1,25 @@
-//! Milestone 1: Independent parameter verification for Finney-384 (`secp384k1`)
-//! and Finney-512 (`secp512k1` candidate) using only `num-bigint`.
+//! Milestone 1: Independent parameter verification for `secp384k1`, `secp512k1`,
+//! and (with `--features finney`) Finney-384 and Finney-512 using only `num-bigint`.
 
 use crate::ref_math::{
     RefCurve, RefPoint, is_probable_prime, is_strong_lucas_selfridge, is_strong_miller_rabin,
     mod_add, mod_mul, mod_sqrt_3mod4, parse_hex,
 };
 use num_bigint::{BigInt, BigUint};
+
+pub enum GeneratorRule {
+    /// NUMS hashed `x = int(H("{seed_prefix}:{try_idx}")) mod p` (with `0..try_idx` off-curve),
+    /// taking the even root `Gy % 2 == 0`.
+    NumsHashEvenY {
+        seed_prefix: &'static str,
+        try_idx: u32,
+        use_sha512: bool,
+        gy_is_principal_root: bool,
+    },
+    /// Smallest positive integer `x >= 1` on `y^2 = x^3 + b`, taking the smaller root `Gy < p - Gy`.
+    #[cfg(feature = "finney")]
+    SmallestPositiveXSmallerY { gy_is_principal_root: bool },
+}
 
 pub struct PublishedCurveParams {
     pub name: &'static str,
@@ -18,14 +32,56 @@ pub struct PublishedCurveParams {
     pub b: u32,
     pub gx_hex: &'static str,
     pub gy_hex: &'static str,
-    /// Whether `Gy` equals the principal root `(Gx^3 + b)^((p + 1) / 4) mod p`.
-    pub gy_is_principal_root: bool,
+    pub generator_rule: GeneratorRule,
     pub beta_hex: &'static str,
     pub lambda_hex: &'static str,
 }
 
+pub const SECP384K1_PARAMS: PublishedCurveParams = PublishedCurveParams {
+    name: "secp384k1 (callebtc/secp384k1)",
+    width_bits: 384,
+    c: 25_454_517,
+    expected_p_mod_8: 3,
+    expected_complement_bits: 193,
+    p_hex: "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe7b984b",
+    n_hex: "0xfffffffffffffffffffffffffffffffffffffffffffffffe86e734718d057d608e6711619496b4993b7dddc71b3d1467",
+    b: 10,
+    gx_hex: "0xa7b1e206f9d3d7f8a4f19de3de57a6692a6877201701c7af742de371bcbba9c4e77634f3ff4ad0c4a2ba9c395c21b3b7",
+    gy_hex: "0xb0e851823f76687991bef698cf98c23c01a852af26ff38e5fb3bf83731a9ae40599818792cf1a1952592789ca35e1abc",
+    generator_rule: GeneratorRule::NumsHashEvenY {
+        seed_prefix: "secp384k1 generator",
+        try_idx: 2,
+        use_sha512: false,
+        gy_is_principal_root: false,
+    },
+    beta_hex: "0xfd555c6a4f68ff0c6d755a8354984168edfc9a3e962a52f171bf6ebe1418be85c51d1e52a9ff5c4fdf2e645920891f0d",
+    lambda_hex: "0x6417e77252cbc928b6a90cd652f36bb0b64eed39bcd29d27074e3e536baf28a67554cde7aae22ad4d7451e986aa807c8",
+};
+
+pub const SECP512K1_PARAMS: PublishedCurveParams = PublishedCurveParams {
+    name: "secp512k1 (callebtc/libsecp512k1)",
+    width_bits: 512,
+    c: 115_401_765,
+    expected_p_mod_8: 3,
+    expected_complement_bits: 257,
+    p_hex: "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff91f1bdb",
+    n_hex: "0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe1b15e6d415349d8b211d4426113d4d10351674f79d6849b3ffe147daf2637909",
+    b: 3,
+    gx_hex: "0x5c09747717fd1ccbc3aca3c3ef3c6d6ab648bfe2744a58dc60683c883961072cb21bc16ccc727fa042ac65dda7549f812720c1a3a5718f1918141759f7c58c5a",
+    gy_hex: "0x83f6bb3a9c287ffe6bab91dbfd2043c96840a8ee39079e51f6e56541520205ff365040ded04278ba63ad360a50dc7be78b8c0a330be59b0bceae671e6f3ebbbc",
+    generator_rule: GeneratorRule::NumsHashEvenY {
+        seed_prefix: "secp512k1 generator",
+        try_idx: 0,
+        use_sha512: true,
+        gy_is_principal_root: false,
+    },
+    beta_hex: "0xbdc02cf7b389ed8dfb274d03f0bd39778ff4b11ab89ba4d2ea6ece04733fee92963608252706acec1cd1d6eec030dc881f070c019485a07afdf6e195c499206d",
+    lambda_hex: "0x727fb04826c055850af86b0da4b919c65cf8060eea41ab998836d5d50d4e6ffcb4cd1266560d6a1217b678a0f53962cfd3d6f6c8357d7eb2dfb86d7d1621d5be",
+};
+
+#[cfg(feature = "finney")]
 pub const FINNEY_384_PARAMS: PublishedCurveParams = PublishedCurveParams {
-    name: "Finney-384 (secp384k1)",
+    name: "Finney-384 (roasbeef/finneycurves)",
     width_bits: 384,
     c: 225_114_369,
     expected_p_mod_8: 7,
@@ -35,13 +91,16 @@ pub const FINNEY_384_PARAMS: PublishedCurveParams = PublishedCurveParams {
     b: 7,
     gx_hex: "0x1",
     gy_hex: "0x74ca6fba6612e219b7e2e1100ca93b9ca808c90a692df81d671c842fceeaed9422614bee9aece32569bd9f8e6eef0065",
-    gy_is_principal_root: true,
+    generator_rule: GeneratorRule::SmallestPositiveXSmallerY {
+        gy_is_principal_root: true,
+    },
     beta_hex: "0x7096eccefa2057c85292100cf31e330d82ba2e5a7fa3ed0d44a178f27282f01b4b1ac1a17616e57647a1cf30efa78cfc",
     lambda_hex: "0x1ed8c9e3ee45b84875020eea10bab47a8688231ff136628392fcfbfe630b58519d3a4d5bd879c1d4c5c7f45bb95b0608",
 };
 
+#[cfg(feature = "finney")]
 pub const FINNEY_512_PARAMS: PublishedCurveParams = PublishedCurveParams {
-    name: "Finney-512 (secp512k1 candidate)",
+    name: "Finney-512 (roasbeef/finneycurves)",
     width_bits: 512,
     c: 314_258_493,
     expected_p_mod_8: 3,
@@ -51,7 +110,9 @@ pub const FINNEY_512_PARAMS: PublishedCurveParams = PublishedCurveParams {
     b: 7,
     gx_hex: "0x2",
     gy_hex: "0x53bc462c8af1c5d62098452ac975a06c798d8c3dd42a932a2d374c5aad56c4b98fa5d711260d7e512638b64251cf3b6fca419413c12543cbdcc79b77896b4de2",
-    gy_is_principal_root: false,
+    generator_rule: GeneratorRule::SmallestPositiveXSmallerY {
+        gy_is_principal_root: false,
+    },
     beta_hex: "0x6e2d97a3412465768bd58d01498bca70c46da16f0793456bfcb09cef8d6bd8b7d0a9b41c4bc17716868276084804a246f4d83ff18b017f66924fa0af5853a859",
     lambda_hex: "0x7cff05120594f77deddfd9793d9cd4a313b88e2a274a43da68aff4ffd25221d7d0221b22cac5d3bb2afa1d29adb57751b452b1955d9e7cf9aa021a57fcd312bf",
 };
@@ -170,17 +231,58 @@ fn verify_curve_parameters(params: &PublishedCurveParams) {
         params.name
     );
 
-    // Check why Gx = 1 vs Gx = 2: for positive integers x < Gx, x^3 + 7 must be non-square.
-    let mut x_scan = 1u32;
-    while BigUint::from(x_scan) < gx {
-        let xs = BigUint::from(x_scan);
-        let rhs = (&xs * &xs * &xs + &b) % &p;
-        assert!(
-            mod_sqrt_3mod4(&rhs, &p).is_none(),
-            "{}: smaller positive x={x_scan} unexpectedly lies on the curve",
-            params.name
-        );
-        x_scan += 1;
+    // Check generator x-coordinate derivation rule.
+    match params.generator_rule {
+        #[cfg(feature = "finney")]
+        GeneratorRule::SmallestPositiveXSmallerY { .. } => {
+            let mut x_scan = 1u32;
+            while BigUint::from(x_scan) < gx {
+                let xs = BigUint::from(x_scan);
+                let rhs = (&xs * &xs * &xs + &b) % &p;
+                assert!(
+                    mod_sqrt_3mod4(&rhs, &p).is_none(),
+                    "{}: smaller positive x={x_scan} unexpectedly lies on the curve",
+                    params.name
+                );
+                x_scan += 1;
+            }
+        }
+        GeneratorRule::NumsHashEvenY {
+            seed_prefix,
+            try_idx,
+            use_sha512,
+            ..
+        } => {
+            #[cfg(any(feature = "ecdh", feature = "schnorr", feature = "ellswift"))]
+            {
+                use finneycurves::sha2::{Digest, Sha384, Sha512};
+                let hash_x = |idx: u32| -> BigUint {
+                    let seed = format!("{seed_prefix}:{idx}");
+                    if use_sha512 {
+                        BigUint::from_bytes_be(&Sha512::digest(seed.as_bytes())) % &p
+                    } else {
+                        BigUint::from_bytes_be(&Sha384::digest(seed.as_bytes())) % &p
+                    }
+                };
+                for prev in 0..try_idx {
+                    let cand_x = hash_x(prev);
+                    let rhs = (&cand_x * &cand_x * &cand_x + &b) % &p;
+                    assert!(
+                        mod_sqrt_3mod4(&rhs, &p).is_none(),
+                        "{}: earlier NUMS candidate {prev} unexpectedly lies on the curve",
+                        params.name
+                    );
+                }
+                assert_eq!(
+                    hash_x(try_idx),
+                    gx,
+                    "{}: Gx does not match NUMS hash {seed_prefix}:{try_idx}",
+                    params.name
+                );
+            }
+            #[cfg(not(any(feature = "ecdh", feature = "schnorr", feature = "ellswift")))]
+            let _ = (seed_prefix, try_idx, use_sha512);
+        }
     }
 
     // 2. Primality of p and n via Baillie-PSW + 25-base Miller-Rabin.
@@ -213,33 +315,53 @@ fn verify_curve_parameters(params: &PublishedCurveParams) {
     };
     assert!(
         curve.is_on_curve(&g),
-        "{}: generator G is not on y^2 = x^3 + 7",
+        "{}: generator G is not on y^2 = x^3 + b",
         params.name
     );
-    // 3a. Generator `y` selection rule. Upstream fixes `Gx` as the smallest positive `x` on
-    // the curve but does not say which of the two roots `Gy` is. Both published generators
-    // use the smaller root (`Gy < p - Gy`). That is the principal root `(Gx^3 + 7)^((p+1)/4)`
-    // on Finney-384 and its negation on Finney-512, which is why the two generators have
-    // different `y` parity. Pin all three facts so a change in either constant is caught.
+    // 3a. Generator `y` selection rule.
     let rhs = mod_add(&(&gx * &gx * &gx % &p), &b, &p);
-    let principal = mod_sqrt_3mod4(&rhs, &p).expect("Gx^3 + 7 is a quadratic residue");
+    let principal = mod_sqrt_3mod4(&rhs, &p).expect("Gx^3 + b is a quadratic residue");
     let neg_gy = &p - &gy;
     assert!(
-        gy < neg_gy,
-        "{}: Gy is not the smaller of the two roots",
-        params.name
-    );
-    assert!(
         gy == principal || neg_gy == principal,
-        "{}: Gy is not a square root of Gx^3 + 7",
+        "{}: Gy is not a square root of Gx^3 + b",
         params.name
     );
-    assert_eq!(
-        gy == principal,
-        params.gy_is_principal_root,
-        "{}: Gy / principal-root relation changed",
-        params.name
-    );
+    match params.generator_rule {
+        #[cfg(feature = "finney")]
+        GeneratorRule::SmallestPositiveXSmallerY {
+            gy_is_principal_root,
+        } => {
+            assert!(
+                gy < neg_gy,
+                "{}: Gy is not the smaller of the two roots",
+                params.name
+            );
+            assert_eq!(
+                gy == principal,
+                gy_is_principal_root,
+                "{}: Gy / principal-root relation changed",
+                params.name
+            );
+        }
+        GeneratorRule::NumsHashEvenY {
+            gy_is_principal_root,
+            ..
+        } => {
+            assert_eq!(
+                &gy % 2u32,
+                BigUint::ZERO,
+                "{}: NUMS generator Gy must have even parity",
+                params.name
+            );
+            assert_eq!(
+                gy == principal,
+                gy_is_principal_root,
+                "{}: Gy / principal-root relation changed",
+                params.name
+            );
+        }
+    }
 
     assert_eq!(
         curve.scalar_mul(&n, &g),
@@ -314,7 +436,7 @@ fn verify_curve_parameters(params: &PublishedCurveParams) {
         params.name
     );
 
-    // 5. Quadratic twist order: #E' = 2p + 2 - n = 3 * m with m a (k-1)-bit probable prime.
+    // 5. Optimal quadratic twist order: #E' = 2p + 2 - n = 3 * m with m a (k-1)-bit probable prime.
     let twist_order: BigUint = (&p << 1) + 2u32 - &n;
     assert_eq!(
         &twist_order % BigUint::from(3u32),
@@ -322,21 +444,21 @@ fn verify_curve_parameters(params: &PublishedCurveParams) {
         "{}: twist order not divisible by 3",
         params.name
     );
-    let twist_prime = &twist_order / 3u32;
+    let twist_cofactor = &twist_order / 3u32;
     assert_eq!(
-        twist_prime.bits(),
+        twist_cofactor.bits(),
         params.width_bits - 1,
-        "{}: twist prime factor bitwidth mismatch",
+        "{}: twist cofactor bitwidth mismatch",
         params.name
     );
     assert!(
-        is_probable_prime(&twist_prime),
+        is_probable_prime(&twist_cofactor),
         "{}: twist cofactor m = #E'/3 failed primality test",
         params.name
     );
 
-    // Algebraically confirm the quadratic twist y^2 = x^3 - 7 (since -1 is non-square for p = 3 mod 4)
-    // has order #E' = 3 * m by finding a generator point on E' and checking orders.
+    // Algebraically confirm the quadratic twist y^2 = x^3 - b (since -1 is non-square for p = 3 mod 4)
+    // has order #E' = 3 * m by finding a point on E' not killed by 3 or m and checking #E' * P' = O.
     let twist_curve = RefCurve::new_signed_b(p.clone(), -(params.b as i64));
     let mut twist_pt = None;
     for cand_x in 1u32..100 {
@@ -349,16 +471,15 @@ fn verify_curve_parameters(params: &PublishedCurveParams) {
         if let Some(cy) = mod_sqrt_3mod4(&rhs, &p) {
             let pt = RefPoint::Affine { x: cx, y: cy };
             assert!(twist_curve.is_on_curve(&pt));
-            // Require a full-order twist point (neither killed by 3 nor by m).
             if twist_curve.scalar_mul(&BigUint::from(3u32), &pt) != RefPoint::Infinity
-                && twist_curve.scalar_mul(&twist_prime, &pt) != RefPoint::Infinity
+                && twist_curve.scalar_mul(&twist_cofactor, &pt) != RefPoint::Infinity
             {
                 twist_pt = Some(pt);
                 break;
             }
         }
     }
-    let twist_g = twist_pt.expect("must find full-order point on quadratic twist");
+    let twist_g = twist_pt.expect("must find non-3-torsion point on quadratic twist");
     assert_eq!(
         twist_curve.scalar_mul(&twist_order, &twist_g),
         RefPoint::Infinity,
@@ -368,10 +489,22 @@ fn verify_curve_parameters(params: &PublishedCurveParams) {
 }
 
 #[test]
+fn verify_secp384k1_parameters() {
+    verify_curve_parameters(&SECP384K1_PARAMS);
+}
+
+#[test]
+fn verify_secp512k1_parameters() {
+    verify_curve_parameters(&SECP512K1_PARAMS);
+}
+
+#[cfg(feature = "finney")]
+#[test]
 fn verify_finney384_parameters() {
     verify_curve_parameters(&FINNEY_384_PARAMS);
 }
 
+#[cfg(feature = "finney")]
 #[test]
 fn verify_finney512_parameters() {
     verify_curve_parameters(&FINNEY_512_PARAMS);

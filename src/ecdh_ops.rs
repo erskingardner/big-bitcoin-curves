@@ -1,25 +1,28 @@
 //! Constant-time Elliptic Curve Diffie-Hellman (ECDH) shared-secret derivation macro
-//! instantiated for [`crate::finney384::ecdh`] and [`crate::finney512::ecdh`].
+//! instantiated for [`crate::secp384k1::ecdh`] and [`crate::secp512k1::ecdh`] (plus
+//! `finney384` / `finney512` under `--features finney`).
 //!
 //! # Interoperability & Specification Status
 //!
-//! - **Raw shared point `S = d * P` (`diffie_hellman_point`):** **Upstream-verified** — exact
-//!   group arithmetic matches `github.com/roasbeef/finneycurves` (`ScalarMult(&d, &P)`).
-//! - **Default hashed shared secret (`diffie_hellman`):** **Draft (`finneycurves-rs`)** — hashes
-//!   the compressed SEC 1 encoding `(0x02 | y_is_odd) || S.x` (`49` bytes on Finney-384, `65`
-//!   bytes on Finney-512) using `SHA-384` / `SHA-512` to produce a `48`-byte / `64`-byte uniform
-//!   shared secret, mirroring `libsecp256k1`'s default ECDH hash function (`ecdh_hash_function_sha256`).
-//!   A Go implementation adopting this default KDF must hash the `49`/`65`-byte compressed point
-//!   with `SHA-384`/`SHA-512`.
+//! - **Raw shared point `S = d * P` (`diffie_hellman_point`):** **Upstream-verified** across both
+//!   `callebtc/secp384k1` & `callebtc/libsecp512k1` (`secp384k1`, `secp512k1`) and
+//!   `roasbeef/finneycurves` (`finney384`, `finney512`).
+//! - **Default hashed shared secret (`diffie_hellman`):** Hashes the compressed SEC 1 encoding
+//!   `(0x02 | y_is_odd) || S.x` (`49` bytes for 384-bit, `65` bytes for 512-bit) using `SHA-384` /
+//!   `SHA-512` to produce a `48`-byte / `64`-byte uniform shared secret. On `secp384k1` and
+//!   `secp512k1` this matches `ecdh_hash_function_default` in the upstream C libraries; on
+//!   `finney384` and `finney512` it is a draft convention mirroring `libsecp256k1` (see each
+//!   curve's `KDF_SPEC_STATUS`).
 
 macro_rules! impl_ecdh {
     (
         hasher: $hasher:ty,
         field_bytes_len: $field_len:expr,
-        compressed_len: $compressed_len:expr
+        compressed_len: $compressed_len:expr,
+        kdf_spec_status: $kdf_spec_status:expr
     ) => {
         /// Specification status of the default hashed ECDH KDF (`SHA-384`/`SHA-512` over compressed SEC 1 point).
-        pub const KDF_SPEC_STATUS: &str = "draft-finneycurves-rs";
+        pub const KDF_SPEC_STATUS: &str = $kdf_spec_status;
 
         /// `S = secret * public` plus its validity flag, with every intermediate that depends
         /// on the secret wiped before returning.
@@ -63,11 +66,11 @@ macro_rules! impl_ecdh {
         }
 
         /// Compute the hashed ECDH shared secret `H(encode_compressed(secret * public))` in
-        /// constant time (`SHA-384` -> `48` bytes on Finney-384; `SHA-512` -> `64` bytes on Finney-512).
+        /// constant time (`SHA-384` -> `48` bytes for 384-bit; `SHA-512` -> `64` bytes for 512-bit).
         ///
-        /// **Draft Convention (`finneycurves-rs`):** Hashes the full compressed SEC 1 point
-        /// `(0x02 | y_is_odd) || x` (`49` or `65` bytes), matching `libsecp256k1`'s default ECDH
-        /// hash convention widened to curve size.
+        /// Hashes the full compressed SEC 1 point `(0x02 | y_is_odd) || x` (`49` or `65` bytes),
+        /// matching `libsecp256k1`'s default ECDH hash convention widened to curve size (see
+        /// [`KDF_SPEC_STATUS`]).
         ///
         /// The shared point, its compressed encoding and the hasher state are wiped before
         /// returning; only the digest leaves this function.

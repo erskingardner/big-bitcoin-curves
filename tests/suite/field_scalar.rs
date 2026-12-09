@@ -1,18 +1,24 @@
-//! Milestone 2: Differential tests of Finney-384 and Finney-512 base fields
-//! and scalar fields against `num-bigint` (`tests/suite/ref_math.rs`).
+//! Milestone 2: Differential tests of `secp384k1` and `secp512k1` (and, under
+//! `--features finney`, Finney-384 and Finney-512) base fields and scalar fields
+//! against `num-bigint` (`tests/suite/ref_math.rs`).
 //!
 //! Runs against whichever arithmetic backend the crate is compiled with:
-//! - Default `bigint` (`cargo test`)
+//! - Default `solinas` on 64-bit targets (`cargo test`)
+//! - `bigint` (`RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo test`)
 //! - Formally verified `fiat` (`RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo test`)
 
+#[cfg(feature = "finney")]
 use crate::parameters::{FINNEY_384_PARAMS, FINNEY_512_PARAMS};
+use crate::parameters::{SECP384K1_PARAMS, SECP512K1_PARAMS};
 use crate::ref_math::{mod_add, mod_inv, mod_mul, mod_neg, mod_sqrt_3mod4, mod_sub, parse_hex};
 use elliptic_curve::{
     ff::{Field, PrimeField},
     ops::{Reduce, ReduceNonZero},
     scalar::IsHigh,
 };
+#[cfg(feature = "finney")]
 use finneycurves::{finney384, finney512};
+use finneycurves::{secp384k1, secp512k1};
 use num_bigint::BigUint;
 use proptest::prelude::*;
 use subtle::{ConditionallySelectable, ConstantTimeEq};
@@ -59,417 +65,245 @@ fn edge_vectors<const N: usize>(modulus: &BigUint) -> Vec<BigUint> {
     out
 }
 
-fn check_fe384_ops(a_big: &BigUint, b_big: &BigUint, p: &BigUint) {
-    let a_bytes = big_to_be::<48>(a_big);
-    let b_bytes = big_to_be::<48>(b_big);
-    let a = finney384::FieldElement::from_bytes(&a_bytes.into())
-        .into_option()
-        .expect("canonical < p");
-    let b = finney384::FieldElement::from_bytes(&b_bytes.into())
-        .into_option()
-        .expect("canonical < p");
+macro_rules! impl_curve_field_scalar_suite {
+    (
+        suite_mod: $suite_mod:ident,
+        curve_mod: $m:ident,
+        params: $params:expr,
+        byte_len: $len:literal,
+        bit_len: $bits:literal
+    ) => {
+        mod $suite_mod {
+            use super::*;
 
-    assert_eq!(a.to_bytes().as_slice(), &a_bytes);
-    assert_eq!(bool::from(a.is_zero()), *a_big == BigUint::ZERO);
-    assert_eq!(bool::from(a.is_odd()), a_big.bit(0));
-    assert_eq!(bool::from(a.ct_eq(&b)), a_big == b_big);
-    assert_eq!(
-        finney384::FieldElement::conditional_select(&a, &b, 0.into()),
-        a
-    );
-    assert_eq!(
-        finney384::FieldElement::conditional_select(&a, &b, 1.into()),
-        b
-    );
+            fn check_fe_ops(a_big: &BigUint, b_big: &BigUint, p: &BigUint) {
+                let a_bytes = big_to_be::<$len>(a_big);
+                let b_bytes = big_to_be::<$len>(b_big);
+                let a = $m::FieldElement::from_bytes(&a_bytes.into())
+                    .into_option()
+                    .expect("canonical < p");
+                let b = $m::FieldElement::from_bytes(&b_bytes.into())
+                    .into_option()
+                    .expect("canonical < p");
 
-    assert_eq!(
-        (a + b).to_bytes().as_slice(),
-        &big_to_be::<48>(&mod_add(a_big, b_big, p))
-    );
-    assert_eq!(
-        (a - b).to_bytes().as_slice(),
-        &big_to_be::<48>(&mod_sub(a_big, b_big, p))
-    );
-    assert_eq!(
-        (a * b).to_bytes().as_slice(),
-        &big_to_be::<48>(&mod_mul(a_big, b_big, p))
-    );
-    assert_eq!(
-        a.square().to_bytes().as_slice(),
-        &big_to_be::<48>(&mod_mul(a_big, a_big, p))
-    );
-    assert_eq!(
-        a.double().to_bytes().as_slice(),
-        &big_to_be::<48>(&mod_add(a_big, a_big, p))
-    );
-    assert_eq!(
-        (-a).to_bytes().as_slice(),
-        &big_to_be::<48>(&mod_neg(a_big, p))
-    );
+                assert_eq!(a.to_bytes().as_slice(), &a_bytes);
+                assert_eq!(bool::from(a.is_zero()), *a_big == BigUint::ZERO);
+                assert_eq!(bool::from(a.is_odd()), a_big.bit(0));
+                assert_eq!(bool::from(a.ct_eq(&b)), a_big == b_big);
+                assert_eq!($m::FieldElement::conditional_select(&a, &b, 0.into()), a);
+                assert_eq!($m::FieldElement::conditional_select(&a, &b, 1.into()), b);
 
-    let expected_inv = mod_inv(a_big, p).map(|v| big_to_be::<48>(&v));
-    let actual_inv = a.invert().into_option().map(|v| {
-        let mut arr = [0u8; 48];
-        arr.copy_from_slice(v.to_bytes().as_slice());
-        arr
-    });
-    assert_eq!(actual_inv, expected_inv);
+                assert_eq!(
+                    (a + b).to_bytes().as_slice(),
+                    &big_to_be::<$len>(&mod_add(a_big, b_big, p))
+                );
+                assert_eq!(
+                    (a - b).to_bytes().as_slice(),
+                    &big_to_be::<$len>(&mod_sub(a_big, b_big, p))
+                );
+                assert_eq!(
+                    (a * b).to_bytes().as_slice(),
+                    &big_to_be::<$len>(&mod_mul(a_big, b_big, p))
+                );
+                assert_eq!(
+                    a.square().to_bytes().as_slice(),
+                    &big_to_be::<$len>(&mod_mul(a_big, a_big, p))
+                );
+                assert_eq!(
+                    a.double().to_bytes().as_slice(),
+                    &big_to_be::<$len>(&mod_add(a_big, a_big, p))
+                );
+                assert_eq!(
+                    (-a).to_bytes().as_slice(),
+                    &big_to_be::<$len>(&mod_neg(a_big, p))
+                );
 
-    // Both inherent `sqrt()` and `ff::Field::sqrt()` must agree with mod_sqrt_3mod4.
-    let expected_sqrt = mod_sqrt_3mod4(a_big, p).map(|v| big_to_be::<48>(&v));
-    let actual_sqrt = a.sqrt().into_option().map(|v| {
-        assert_eq!(v.square(), a);
-        let mut arr = [0u8; 48];
-        arr.copy_from_slice(v.to_bytes().as_slice());
-        arr
-    });
-    let trait_sqrt = <finney384::FieldElement as Field>::sqrt(&a)
-        .into_option()
-        .map(|v| {
-            let mut arr = [0u8; 48];
-            arr.copy_from_slice(v.to_bytes().as_slice());
-            arr
-        });
-    assert_eq!(actual_sqrt, expected_sqrt);
-    assert_eq!(trait_sqrt, expected_sqrt);
-}
+                let expected_inv = mod_inv(a_big, p).map(|v| big_to_be::<$len>(&v));
+                let actual_inv = a.invert().into_option().map(|v| {
+                    let mut arr = [0u8; $len];
+                    arr.copy_from_slice(v.to_bytes().as_slice());
+                    arr
+                });
+                assert_eq!(actual_inv, expected_inv);
 
-fn check_sc384_ops(a_big: &BigUint, b_big: &BigUint, n: &BigUint) {
-    let a_bytes = big_to_be::<48>(a_big);
-    let b_bytes = big_to_be::<48>(b_big);
-    let a = finney384::Scalar::from_repr(a_bytes.into())
-        .into_option()
-        .expect("canonical < n");
-    let b = finney384::Scalar::from_repr(b_bytes.into())
-        .into_option()
-        .expect("canonical < n");
+                // Both inherent `sqrt()` and `ff::Field::sqrt()` must agree with mod_sqrt_3mod4.
+                let expected_sqrt = mod_sqrt_3mod4(a_big, p).map(|v| big_to_be::<$len>(&v));
+                let actual_sqrt = a.sqrt().into_option().map(|v| {
+                    assert_eq!(v.square(), a);
+                    let mut arr = [0u8; $len];
+                    arr.copy_from_slice(v.to_bytes().as_slice());
+                    arr
+                });
+                let trait_sqrt = <$m::FieldElement as Field>::sqrt(&a)
+                    .into_option()
+                    .map(|v| {
+                        let mut arr = [0u8; $len];
+                        arr.copy_from_slice(v.to_bytes().as_slice());
+                        arr
+                    });
+                assert_eq!(actual_sqrt, expected_sqrt);
+                assert_eq!(trait_sqrt, expected_sqrt);
+            }
 
-    assert_eq!(a.to_bytes().as_slice(), &a_bytes);
-    assert_eq!(bool::from(a.is_zero()), *a_big == BigUint::ZERO);
-    assert_eq!(bool::from(a.is_high()), *a_big > (n >> 1u32));
+            fn check_sc_ops(a_big: &BigUint, b_big: &BigUint, n: &BigUint) {
+                let a_bytes = big_to_be::<$len>(a_big);
+                let b_bytes = big_to_be::<$len>(b_big);
+                let a = $m::Scalar::from_repr(a_bytes.into())
+                    .into_option()
+                    .expect("canonical < n");
+                let b = $m::Scalar::from_repr(b_bytes.into())
+                    .into_option()
+                    .expect("canonical < n");
 
-    assert_eq!(
-        (a + b).to_bytes().as_slice(),
-        &big_to_be::<48>(&mod_add(a_big, b_big, n))
-    );
-    assert_eq!(
-        (a - b).to_bytes().as_slice(),
-        &big_to_be::<48>(&mod_sub(a_big, b_big, n))
-    );
-    assert_eq!(
-        (a * b).to_bytes().as_slice(),
-        &big_to_be::<48>(&mod_mul(a_big, b_big, n))
-    );
-    assert_eq!(
-        a.square().to_bytes().as_slice(),
-        &big_to_be::<48>(&mod_mul(a_big, a_big, n))
-    );
-    assert_eq!(
-        (-a).to_bytes().as_slice(),
-        &big_to_be::<48>(&mod_neg(a_big, n))
-    );
+                assert_eq!(a.to_bytes().as_slice(), &a_bytes);
+                assert_eq!(bool::from(a.is_zero()), *a_big == BigUint::ZERO);
+                assert_eq!(bool::from(a.is_high()), *a_big > (n >> 1u32));
 
-    let expected_inv = mod_inv(a_big, n).map(|v| big_to_be::<48>(&v));
-    let actual_inv = a.invert().into_option().map(|v| {
-        let mut arr = [0u8; 48];
-        arr.copy_from_slice(v.to_bytes().as_slice());
-        arr
-    });
-    assert_eq!(actual_inv, expected_inv);
-}
+                assert_eq!(
+                    (a + b).to_bytes().as_slice(),
+                    &big_to_be::<$len>(&mod_add(a_big, b_big, n))
+                );
+                assert_eq!(
+                    (a - b).to_bytes().as_slice(),
+                    &big_to_be::<$len>(&mod_sub(a_big, b_big, n))
+                );
+                assert_eq!(
+                    (a * b).to_bytes().as_slice(),
+                    &big_to_be::<$len>(&mod_mul(a_big, b_big, n))
+                );
+                assert_eq!(
+                    a.square().to_bytes().as_slice(),
+                    &big_to_be::<$len>(&mod_mul(a_big, a_big, n))
+                );
+                assert_eq!(
+                    (-a).to_bytes().as_slice(),
+                    &big_to_be::<$len>(&mod_neg(a_big, n))
+                );
 
-fn check_fe512_ops(a_big: &BigUint, b_big: &BigUint, p: &BigUint) {
-    let a_bytes = big_to_be::<64>(a_big);
-    let b_bytes = big_to_be::<64>(b_big);
-    let a = finney512::FieldElement::from_bytes(&a_bytes.into())
-        .into_option()
-        .expect("canonical < p");
-    let b = finney512::FieldElement::from_bytes(&b_bytes.into())
-        .into_option()
-        .expect("canonical < p");
+                let expected_inv = mod_inv(a_big, n).map(|v| big_to_be::<$len>(&v));
+                let actual_inv = a.invert().into_option().map(|v| {
+                    let mut arr = [0u8; $len];
+                    arr.copy_from_slice(v.to_bytes().as_slice());
+                    arr
+                });
+                assert_eq!(actual_inv, expected_inv);
+            }
 
-    assert_eq!(a.to_bytes().as_slice(), &a_bytes);
-    assert_eq!(bool::from(a.is_zero()), *a_big == BigUint::ZERO);
-    assert_eq!(bool::from(a.is_odd()), a_big.bit(0));
-    assert_eq!(bool::from(a.ct_eq(&b)), a_big == b_big);
-    assert_eq!(
-        finney512::FieldElement::conditional_select(&a, &b, 0.into()),
-        a
-    );
-    assert_eq!(
-        finney512::FieldElement::conditional_select(&a, &b, 1.into()),
-        b
-    );
+            #[test]
+            fn canonical_encoding_rejects_non_canonical_inputs() {
+                let p = parse_hex($params.p_hex);
+                let n = parse_hex($params.n_hex);
 
-    assert_eq!(
-        (a + b).to_bytes().as_slice(),
-        &big_to_be::<64>(&mod_add(a_big, b_big, p))
-    );
-    assert_eq!(
-        (a - b).to_bytes().as_slice(),
-        &big_to_be::<64>(&mod_sub(a_big, b_big, p))
-    );
-    assert_eq!(
-        (a * b).to_bytes().as_slice(),
-        &big_to_be::<64>(&mod_mul(a_big, b_big, p))
-    );
-    assert_eq!(
-        a.square().to_bytes().as_slice(),
-        &big_to_be::<64>(&mod_mul(a_big, a_big, p))
-    );
-    assert_eq!(
-        a.double().to_bytes().as_slice(),
-        &big_to_be::<64>(&mod_add(a_big, a_big, p))
-    );
-    assert_eq!(
-        (-a).to_bytes().as_slice(),
-        &big_to_be::<64>(&mod_neg(a_big, p))
-    );
+                // Reject p, p + 1, 2^BITS - 1 for base field.
+                for bad in [&p, &(&p + 1u32), &((BigUint::from(1u32) << $bits) - 1u32)] {
+                    let bytes = big_to_be::<$len>(bad);
+                    assert!(bool::from(
+                        $m::FieldElement::from_bytes(&bytes.into()).is_none()
+                    ));
+                }
+                // Reject n, n + 1, p, 2^BITS - 1 for scalar field.
+                for bad in [
+                    &n,
+                    &(&n + 1u32),
+                    &p,
+                    &((BigUint::from(1u32) << $bits) - 1u32),
+                ] {
+                    let bytes = big_to_be::<$len>(bad);
+                    assert!(bool::from($m::Scalar::from_repr(bytes.into()).is_none()));
+                    let fb: $m::FieldBytes = bytes.into();
+                    let reduced = <$m::Scalar as Reduce<$m::FieldBytes>>::reduce(&fb);
+                    assert_eq!(
+                        reduced.to_bytes().as_slice(),
+                        &big_to_be::<$len>(&(bad % &n))
+                    );
+                    let reduced_nz =
+                        <$m::Scalar as ReduceNonZero<$m::FieldBytes>>::reduce_nonzero(&fb);
+                    assert!(!bool::from(reduced_nz.is_zero()));
+                    assert_eq!(
+                        reduced_nz.to_bytes().as_slice(),
+                        &big_to_be::<$len>(&(bad % (&n - 1u32) + 1u32))
+                    );
+                }
+            }
 
-    let expected_inv = mod_inv(a_big, p).map(|v| big_to_be::<64>(&v));
-    let actual_inv = a.invert().into_option().map(|v| {
-        let mut arr = [0u8; 64];
-        arr.copy_from_slice(v.to_bytes().as_slice());
-        arr
-    });
-    assert_eq!(actual_inv, expected_inv);
+            #[test]
+            fn structured_edge_cases_match_bigint_reference() {
+                let p = parse_hex($params.p_hex);
+                let n = parse_hex($params.n_hex);
 
-    let expected_sqrt = mod_sqrt_3mod4(a_big, p).map(|v| big_to_be::<64>(&v));
-    let actual_sqrt = a.sqrt().into_option().map(|v| {
-        assert_eq!(v.square(), a);
-        let mut arr = [0u8; 64];
-        arr.copy_from_slice(v.to_bytes().as_slice());
-        arr
-    });
-    let trait_sqrt = <finney512::FieldElement as Field>::sqrt(&a)
-        .into_option()
-        .map(|v| {
-            let mut arr = [0u8; 64];
-            arr.copy_from_slice(v.to_bytes().as_slice());
-            arr
-        });
-    assert_eq!(actual_sqrt, expected_sqrt);
-    assert_eq!(trait_sqrt, expected_sqrt);
-}
+                assert_eq!($m::BETA * $m::BETA * $m::BETA, $m::FieldElement::ONE);
+                assert_ne!($m::BETA, $m::FieldElement::ONE);
+                assert_eq!($m::LAMBDA * $m::LAMBDA * $m::LAMBDA, $m::Scalar::ONE);
+                assert_ne!($m::LAMBDA, $m::Scalar::ONE);
 
-fn check_sc512_ops(a_big: &BigUint, b_big: &BigUint, n: &BigUint) {
-    let a_bytes = big_to_be::<64>(a_big);
-    let b_bytes = big_to_be::<64>(b_big);
-    let a = finney512::Scalar::from_repr(a_bytes.into())
-        .into_option()
-        .expect("canonical < n");
-    let b = finney512::Scalar::from_repr(b_bytes.into())
-        .into_option()
-        .expect("canonical < n");
+                let fe_edges = edge_vectors::<$len>(&p);
+                for a in &fe_edges {
+                    for b in &fe_edges {
+                        check_fe_ops(a, b, &p);
+                    }
+                }
 
-    assert_eq!(a.to_bytes().as_slice(), &a_bytes);
-    assert_eq!(bool::from(a.is_zero()), *a_big == BigUint::ZERO);
-    assert_eq!(bool::from(a.is_high()), *a_big > (n >> 1u32));
+                let sc_edges = edge_vectors::<$len>(&n);
+                for a in &sc_edges {
+                    for b in &sc_edges {
+                        check_sc_ops(a, b, &n);
+                    }
+                }
+            }
 
-    assert_eq!(
-        (a + b).to_bytes().as_slice(),
-        &big_to_be::<64>(&mod_add(a_big, b_big, n))
-    );
-    assert_eq!(
-        (a - b).to_bytes().as_slice(),
-        &big_to_be::<64>(&mod_sub(a_big, b_big, n))
-    );
-    assert_eq!(
-        (a * b).to_bytes().as_slice(),
-        &big_to_be::<64>(&mod_mul(a_big, b_big, n))
-    );
-    assert_eq!(
-        a.square().to_bytes().as_slice(),
-        &big_to_be::<64>(&mod_mul(a_big, a_big, n))
-    );
-    assert_eq!(
-        (-a).to_bytes().as_slice(),
-        &big_to_be::<64>(&mod_neg(a_big, n))
-    );
+            proptest! {
+                #![proptest_config(ProptestConfig::with_cases(64))]
 
-    let expected_inv = mod_inv(a_big, n).map(|v| big_to_be::<64>(&v));
-    let actual_inv = a.invert().into_option().map(|v| {
-        let mut arr = [0u8; 64];
-        arr.copy_from_slice(v.to_bytes().as_slice());
-        arr
-    });
-    assert_eq!(actual_inv, expected_inv);
-}
+                #[test]
+                fn differential_field_and_scalar(
+                    a_raw in any::<[u8; $len]>(),
+                    b_raw in any::<[u8; $len]>(),
+                ) {
+                    let p = parse_hex($params.p_hex);
+                    let n = parse_hex($params.n_hex);
+                    let a_fe = BigUint::from_bytes_be(&a_raw) % &p;
+                    let b_fe = BigUint::from_bytes_be(&b_raw) % &p;
+                    check_fe_ops(&a_fe, &b_fe, &p);
 
-#[test]
-fn canonical_encoding_rejects_non_canonical_inputs() {
-    let p384 = parse_hex(FINNEY_384_PARAMS.p_hex);
-    let n384 = parse_hex(FINNEY_384_PARAMS.n_hex);
-    let p512 = parse_hex(FINNEY_512_PARAMS.p_hex);
-    let n512 = parse_hex(FINNEY_512_PARAMS.n_hex);
-
-    // Reject p, p + 1, 2^384 - 1 for Finney-384 base field.
-    for bad in [
-        &p384,
-        &(&p384 + 1u32),
-        &((BigUint::from(1u32) << 384) - 1u32),
-    ] {
-        let bytes = big_to_be::<48>(bad);
-        assert!(bool::from(
-            finney384::FieldElement::from_bytes(&bytes.into()).is_none()
-        ));
-    }
-    // Reject n, n + 1, p, 2^384 - 1 for Finney-384 scalar field.
-    for bad in [
-        &n384,
-        &(&n384 + 1u32),
-        &p384,
-        &((BigUint::from(1u32) << 384) - 1u32),
-    ] {
-        let bytes = big_to_be::<48>(bad);
-        assert!(bool::from(
-            finney384::Scalar::from_repr(bytes.into()).is_none()
-        ));
-        // Reduce and ReduceNonZero must map out-of-range byte arrays cleanly mod n / mod (n-1)+1.
-        let fb: finney384::FieldBytes = bytes.into();
-        let reduced = <finney384::Scalar as Reduce<finney384::FieldBytes>>::reduce(&fb);
-        assert_eq!(
-            reduced.to_bytes().as_slice(),
-            &big_to_be::<48>(&(bad % &n384))
-        );
-        let reduced_nz =
-            <finney384::Scalar as ReduceNonZero<finney384::FieldBytes>>::reduce_nonzero(&fb);
-        assert!(!bool::from(reduced_nz.is_zero()));
-        assert_eq!(
-            reduced_nz.to_bytes().as_slice(),
-            &big_to_be::<48>(&(bad % (&n384 - 1u32) + 1u32))
-        );
-    }
-
-    // Reject p, p + 1, 2^512 - 1 for Finney-512 base field.
-    for bad in [
-        &p512,
-        &(&p512 + 1u32),
-        &((BigUint::from(1u32) << 512) - 1u32),
-    ] {
-        let bytes = big_to_be::<64>(bad);
-        assert!(bool::from(
-            finney512::FieldElement::from_bytes(&bytes.into()).is_none()
-        ));
-    }
-    // Reject n, n + 1, p, 2^512 - 1 for Finney-512 scalar field.
-    for bad in [
-        &n512,
-        &(&n512 + 1u32),
-        &p512,
-        &((BigUint::from(1u32) << 512) - 1u32),
-    ] {
-        let bytes = big_to_be::<64>(bad);
-        assert!(bool::from(
-            finney512::Scalar::from_repr(bytes.into()).is_none()
-        ));
-        let fb: finney512::FieldBytes = bytes.into();
-        let reduced = <finney512::Scalar as Reduce<finney512::FieldBytes>>::reduce(&fb);
-        assert_eq!(
-            reduced.to_bytes().as_slice(),
-            &big_to_be::<64>(&(bad % &n512))
-        );
-        let reduced_nz =
-            <finney512::Scalar as ReduceNonZero<finney512::FieldBytes>>::reduce_nonzero(&fb);
-        assert!(!bool::from(reduced_nz.is_zero()));
-        assert_eq!(
-            reduced_nz.to_bytes().as_slice(),
-            &big_to_be::<64>(&(bad % (&n512 - 1u32) + 1u32))
-        );
-    }
-}
-
-#[test]
-fn structured_edge_cases_match_bigint_reference() {
-    let p384 = parse_hex(FINNEY_384_PARAMS.p_hex);
-    let n384 = parse_hex(FINNEY_384_PARAMS.n_hex);
-    let p512 = parse_hex(FINNEY_512_PARAMS.p_hex);
-    let n512 = parse_hex(FINNEY_512_PARAMS.n_hex);
-
-    // Check endomorphism cube-root constants in the field/scalar types.
-    assert_eq!(
-        finney384::BETA * finney384::BETA * finney384::BETA,
-        finney384::FieldElement::ONE
-    );
-    assert_ne!(finney384::BETA, finney384::FieldElement::ONE);
-    assert_eq!(
-        finney384::LAMBDA * finney384::LAMBDA * finney384::LAMBDA,
-        finney384::Scalar::ONE
-    );
-    assert_ne!(finney384::LAMBDA, finney384::Scalar::ONE);
-
-    assert_eq!(
-        finney512::BETA * finney512::BETA * finney512::BETA,
-        finney512::FieldElement::ONE
-    );
-    assert_ne!(finney512::BETA, finney512::FieldElement::ONE);
-    assert_eq!(
-        finney512::LAMBDA * finney512::LAMBDA * finney512::LAMBDA,
-        finney512::Scalar::ONE
-    );
-    assert_ne!(finney512::LAMBDA, finney512::Scalar::ONE);
-
-    let fe384_edges = edge_vectors::<48>(&p384);
-    for a in &fe384_edges {
-        for b in &fe384_edges {
-            check_fe384_ops(a, b, &p384);
+                    let a_sc = BigUint::from_bytes_be(&a_raw) % &n;
+                    let b_sc = BigUint::from_bytes_be(&b_raw) % &n;
+                    check_sc_ops(&a_sc, &b_sc, &n);
+                }
+            }
         }
-    }
-
-    let sc384_edges = edge_vectors::<48>(&n384);
-    for a in &sc384_edges {
-        for b in &sc384_edges {
-            check_sc384_ops(a, b, &n384);
-        }
-    }
-
-    let fe512_edges = edge_vectors::<64>(&p512);
-    for a in &fe512_edges {
-        for b in &fe512_edges {
-            check_fe512_ops(a, b, &p512);
-        }
-    }
-
-    let sc512_edges = edge_vectors::<64>(&n512);
-    for a in &sc512_edges {
-        for b in &sc512_edges {
-            check_sc512_ops(a, b, &n512);
-        }
-    }
+    };
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(64))]
+impl_curve_field_scalar_suite!(
+    suite_mod: secp384k1_field_scalar,
+    curve_mod: secp384k1,
+    params: SECP384K1_PARAMS,
+    byte_len: 48,
+    bit_len: 384
+);
 
-    #[test]
-    fn differential_finney384_field_and_scalar(
-        a_raw in any::<[u8; 48]>(),
-        b_raw in any::<[u8; 48]>(),
-    ) {
-        let p = parse_hex(FINNEY_384_PARAMS.p_hex);
-        let n = parse_hex(FINNEY_384_PARAMS.n_hex);
-        let a_fe = BigUint::from_bytes_be(&a_raw) % &p;
-        let b_fe = BigUint::from_bytes_be(&b_raw) % &p;
-        check_fe384_ops(&a_fe, &b_fe, &p);
+impl_curve_field_scalar_suite!(
+    suite_mod: secp512k1_field_scalar,
+    curve_mod: secp512k1,
+    params: SECP512K1_PARAMS,
+    byte_len: 64,
+    bit_len: 512
+);
 
-        let a_sc = BigUint::from_bytes_be(&a_raw) % &n;
-        let b_sc = BigUint::from_bytes_be(&b_raw) % &n;
-        check_sc384_ops(&a_sc, &b_sc, &n);
-    }
+#[cfg(feature = "finney")]
+impl_curve_field_scalar_suite!(
+    suite_mod: finney384_field_scalar,
+    curve_mod: finney384,
+    params: FINNEY_384_PARAMS,
+    byte_len: 48,
+    bit_len: 384
+);
 
-    #[test]
-    fn differential_finney512_field_and_scalar(
-        a_raw in any::<[u8; 64]>(),
-        b_raw in any::<[u8; 64]>(),
-    ) {
-        let p = parse_hex(FINNEY_512_PARAMS.p_hex);
-        let n = parse_hex(FINNEY_512_PARAMS.n_hex);
-        let a_fe = BigUint::from_bytes_be(&a_raw) % &p;
-        let b_fe = BigUint::from_bytes_be(&b_raw) % &p;
-        check_fe512_ops(&a_fe, &b_fe, &p);
-
-        let a_sc = BigUint::from_bytes_be(&a_raw) % &n;
-        let b_sc = BigUint::from_bytes_be(&b_raw) % &n;
-        check_sc512_ops(&a_sc, &b_sc, &n);
-    }
-}
+#[cfg(feature = "finney")]
+impl_curve_field_scalar_suite!(
+    suite_mod: finney512_field_scalar,
+    curve_mod: finney512,
+    params: FINNEY_512_PARAMS,
+    byte_len: 64,
+    bit_len: 512
+);

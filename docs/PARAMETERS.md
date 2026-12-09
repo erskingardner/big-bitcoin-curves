@@ -1,15 +1,15 @@
 # Verified Curve Parameters
 
-This document records the independent verification of the Finney-384 (`secp384k1`) and Finney-512 (`secp512k1` candidate) parameters carried out in `tests/suite/parameters.rs` using an independent `num-bigint` reference implementation (`tests/suite/ref_math.rs`).
+This document records the independent verification of the **`secp384k1`** and **`secp512k1`** default curve parameters (`callebtc/secp384k1`, `callebtc/libsecp512k1`), as well as the opt-in **`--features finney`** (**Finney-384** and **Finney-512**, `roasbeef/finneycurves`) parameters, carried out in `tests/suite/parameters.rs` using an independent `num-bigint` reference implementation (`tests/suite/ref_math.rs`).
 
 ## Upstream Parameter Consistency Check
 
-Checked against upstream documentation in `github.com/roasbeef/finneycurves` at `HEAD` commit `41a059df945280752bc9578a394bfcdfa5e3d534` (2026-12-06):
-- `README.md`
-- `docs/wiki/curves/secp384k1.md`
-- `docs/wiki/curves/secp512k1-candidate.md`
+Checked against upstream parameter documentation (Markdown documentation only — no upstream C, Go, or Lean implementation source code was read):
+- `github.com/callebtc/secp384k1` (`5ec157929d09afa74906572a656eaaa05d9553a0`, `README.md`, `doc/secp384k1_migration_plan.md`)
+- `github.com/callebtc/libsecp512k1` (`640118faa3d8931f16cd09d5de92882bbd5c8466`, `README.md`, `doc/secp512k1_migration_plan.md`)
+- `github.com/roasbeef/finneycurves` (`41a059df945280752bc9578a394bfcdfa5e3d534`, `README.md`, `docs/wiki/curves/secp384k1.md`, `docs/wiki/curves/secp512k1-candidate.md`)
 
-Only those Markdown parameter documents were read (no upstream Go or Lean implementation code was accessed). Every published constant matches verbatim.
+Every published constant matches verbatim.
 
 ---
 
@@ -32,7 +32,43 @@ Upstream fixes `Gx` as the smallest positive `x` on the curve but does not state
 
 ---
 
-## Finney-384 (`secp384k1`)
+## `secp384k1` (Default 384-Bit Curve)
+
+- **Curve equation:** `y^2 = x^3 + 10` over `F_p` (`a = 0`, `b = 10`)
+- **Field prime `p`:** `2^384 - 25,454,517` (`c = 0x18467b5`, 25 bits)
+  - `p = 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe7b984b` (384 bits)
+  - `p == 3 (mod 4)`, `p == 1 (mod 3)`, `p == 7 (mod 12)`, `p == 3 (mod 8)`
+- **Group order `n` (cofactor `h = 1`):**
+  - `n = 0xfffffffffffffffffffffffffffffffffffffffffffffffe86e734718d057d608e6711619496b4993b7dddc71b3d1467` (384 bits, `n < p`)
+- **Generator `G`:**
+  - `Gx = 0xa7b1e206f9d3d7f8a4f19de3de57a6692a6877201701c7af742de371bcbba9c4e77634f3ff4ad0c4a2ba9c395c21b3b7` (`SHA-384("secp384k1 generator:2") mod p`)
+  - `Gy = 0xb0e851823f76687991bef698cf98c23c01a852af26ff38e5fb3bf83731a9ae40599818792cf1a1952592789ca35e1abc` (even)
+- **Endomorphism `(x, y) -> (beta * x, y) = lambda * (x, y)`:**
+  - `beta   = 0xfd555c6a4f68ff0c6d755a8354984168edfc9a3e962a52f171bf6ebe1418be85c51d1e52a9ff5c4fdf2e645920891f0d`
+  - `lambda = 0x6417e77252cbc928b6a90cd652f36bb0b64eed39bcd29d27074e3e536baf28a67554cde7aae22ad4d7451e986aa807c8`
+- **Quadratic twist (`y^2 = x^3 - 10`):** `#E' = 2p + 2 - n = 3 * m` with 383-bit probable prime `m`.
+
+---
+
+## `secp512k1` (Default 512-Bit Curve)
+
+- **Curve equation:** `y^2 = x^3 + 3` over `F_p` (`a = 0`, `b = 3`)
+- **Field prime `p`:** `2^512 - 115,401,765` (`c = 0x6e0e425`, 27 bits)
+  - `p = 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff91f1bdb` (512 bits)
+  - `p == 3 (mod 4)`, `p == 1 (mod 3)`, `p == 7 (mod 12)`, `p == 3 (mod 8)`
+- **Group order `n` (cofactor `h = 1`):**
+  - `n = 0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe1b15e6d415349d8b211d4426113d4d10351674f79d6849b3ffe147daf2637909` (512 bits, `n < p`)
+- **Generator `G`:**
+  - `Gx = 0x5c09747717fd1ccbc3aca3c3ef3c6d6ab648bfe2744a58dc60683c883961072cb21bc16ccc727fa042ac65dda7549f812720c1a3a5718f1918141759f7c58c5a` (`SHA-512("secp512k1 generator:0") mod p`)
+  - `Gy = 0x83f6bb3a9c287ffe6bab91dbfd2043c96840a8ee39079e51f6e56541520205ff365040ded04278ba63ad360a50dc7be78b8c0a330be59b0bceae671e6f3ebbbc` (even)
+- **Endomorphism `(x, y) -> (beta * x, y) = lambda * (x, y)`:**
+  - `beta   = 0xbdc02cf7b389ed8dfb274d03f0bd39778ff4b11ab89ba4d2ea6ece04733fee92963608252706acec1cd1d6eec030dc881f070c019485a07afdf6e195c499206d`
+  - `lambda = 0x727fb04826c055850af86b0da4b919c65cf8060eea41ab998836d5d50d4e6ffcb4cd1266560d6a1217b678a0f53962cfd3d6f6c8357d7eb2dfb86d7d1621d5be`
+- **Quadratic twist (`y^2 = x^3 - 3`):** `#E' = 2p + 2 - n = 3 * m` with 511-bit probable prime `m`.
+
+---
+
+## Finney-384 (`--features finney`)
 
 - **Curve equation:** `y^2 = x^3 + 7` over `F_p` (`a = 0`, `b = 7`)
 - **Field prime `p`:** `2^384 - 225114369` (`c = 0xd6af901`, 28 bits)
@@ -54,7 +90,7 @@ Upstream fixes `Gx` as the smallest positive `x` on the curve but does not state
 
 ---
 
-## Finney-512 (`secp512k1` candidate)
+## Finney-512 (`--features finney`)
 
 - **Curve equation:** `y^2 = x^3 + 7` over `F_p` (`a = 0`, `b = 7`)
 - **Field prime `p`:** `2^512 - 314258493` (`c = 0x12bb343d`, 29 bits)
@@ -83,13 +119,13 @@ While the quadratic twist `y^2 = x^3 - 7` has near-prime order `3 * m`, curves o
 
 ---
 
-## Comparison: Roasbeef's Finney-384 vs Calle's `callebtc/secp384k1`
+## Comparison: `secp384k1` (`callebtc/secp384k1`) vs Finney-384 (`roasbeef/finneycurves`)
 
-Although both projects use the working name `secp384k1` for a 384-bit `j = 0` GLV curve with `p == 7 (mod 12)`, prime group order `n < 2^384`, and optimal quadratic twist cofactor `3` (`#E' = 3 * q_twist`), **they are completely different curves over different base fields** because their deterministic NUMS search criteria made different engineering trade-offs:
+Although both projects explored 384-bit `j = 0` GLV curves with `p == 7 (mod 12)`, prime group order `n < 2^384`, and optimal quadratic twist cofactor `3` (`#E' = 3 * q_twist`), **they are completely different curves over different base fields** because their deterministic NUMS search criteria made different engineering trade-offs:
 
-| Property | Roasbeef Finney-384 (`finneycurves`) | Calle `libsecp384k1` (`callebtc/secp384k1`) |
+| Property | `secp384k1` (`callebtc/secp384k1`, default) | Finney-384 (`roasbeef/finneycurves`, `--features finney`) |
 |---|---|---|
-| **Field prime `p`** | `2^384 - 225,114,369` (`c` = 28 bits) | `2^384 - 25,454,517` (`c` = 25 bits, `< 2^26`) |
-| **Curve equation** | `y^2 = x^3 + 7` (`b = 7` pinned to match Bitcoin) | `y^2 = x^3 + 10` (smallest `b >= 1` hitting all rules at minimal `c`) |
-| **Frobenius trace & GLV `G1`** | `t ≈ 1.85 · sqrt(p)` with conjugate `λ` (`b2` = 193 bits, so `G1` is 385 bits at `2^576` and 384 bits at `2^575`) | Enforced `t > floor(sqrt(p)) + 2` + smaller-multiplier `λ` so both `G1` (383 bits) and `G2` (384 bits) fit in 384 bits at `2^576` |
-| **Generator `G`** | Minimal `Gx = 1`, `Gy` the smaller root (on this curve also the principal root `8^((p+1)/4) mod p`; **odd** `Gy`) | Hashed NUMS `Gx = SHA-384("secp384k1 generator:2")`, normalized to **even** `Gy` |
+| **Field prime `p`** | `2^384 - 25,454,517` (`c` = 25 bits, `< 2^26`) | `2^384 - 225,114,369` (`c` = 28 bits) |
+| **Curve equation** | `y^2 = x^3 + 10` (smallest `b >= 1` hitting all rules at minimal `c`) | `y^2 = x^3 + 7` (`b = 7` pinned to match Bitcoin) |
+| **Frobenius trace & GLV `G1`** | Enforced `t > floor(sqrt(p)) + 2` + smaller-multiplier `λ` so both `G1` (383 bits) and `G2` (384 bits) fit in 384 bits at `2^576` | `t ≈ 1.85 · sqrt(p)` with conjugate `λ` (`b2` = 193 bits, so `G1` is 385 bits at `2^576` and 384 bits at `2^575`) |
+| **Generator `G`** | Hashed NUMS `Gx = SHA-384("secp384k1 generator:2")`, normalized to **even** `Gy` | Minimal `Gx = 1`, `Gy` the smaller root (on this curve also the principal root `8^((p+1)/4) mod p`; **odd** `Gy`) |

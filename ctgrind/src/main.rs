@@ -658,9 +658,13 @@ fn main() -> ExitCode {
         });
     }
 
+    curve_checks!(&mut report, Phase::Controls, secp384k1, "secp384k1", 48);
+    curve_checks!(&mut report, Phase::Controls, secp512k1, "secp512k1", 64);
     curve_checks!(&mut report, Phase::Controls, finney384, "finney384", 48);
     curve_checks!(&mut report, Phase::Controls, finney512, "finney512", 64);
     eprintln!("--- memcheck reports above this line are expected (positive controls) ---");
+    curve_checks!(&mut report, Phase::Checks, secp384k1, "secp384k1", 48);
+    curve_checks!(&mut report, Phase::Checks, secp512k1, "secp512k1", 64);
     curve_checks!(&mut report, Phase::Checks, finney384, "finney384", 48);
     curve_checks!(&mut report, Phase::Checks, finney512, "finney512", 64);
 

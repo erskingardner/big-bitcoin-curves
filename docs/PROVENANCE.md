@@ -17,7 +17,7 @@ That statement covers exactly the functions in `src/fiat/`. It does not extend t
 | | Point arithmetic, scalar multiplication, GLV decomposition, encodings and every protocol |
 | | Timing behaviour: the proofs are about values, not about constant-time execution (see [`CONSTANT_TIME.md`](CONSTANT_TIME.md)) |
 
-The uncovered arithmetic is checked three ways: all three base-field backends are compiled into the test binary and compared against each other and against plain-integer arithmetic on edge cases and random inputs (`src/finney{384,512}/field.rs`, `cross_backend`); `fuzz_diff_arith` compares field, scalar and group operations with an arbitrary-precision oracle; and the JSON vectors are checked against the independent Go implementation.
+The uncovered arithmetic is checked three ways: all three base-field backends are compiled into the test binary and compared against each other and against plain-integer arithmetic on edge cases and random inputs (`src/secp{384,512}k1/field.rs` and `src/finney{384,512}/field.rs`, `cross_backend`); `fuzz_diff_arith` compares field, scalar and group operations with an arbitrary-precision oracle; and the JSON vectors are checked against the independent C (`callebtc/secp384k1`, `callebtc/libsecp512k1`) and Go (`roasbeef/finneycurves`) implementations.
 
 ## Tooling Version & Binary Digests
 
@@ -33,13 +33,13 @@ The uncovered arithmetic is checked three ways: all three base-field backends ar
 
 ### 1. `word-by-word-montgomery` (the `fiat` backend)
 
-Saturated 64-bit Montgomery arithmetic for all four moduli (`F_p` and `F_n` of both curves), in the shape RustCrypto's `primefield::fiat_monty_field_arithmetic!` expects (`[u64; 6]` / `[u64; 8]`, matching `crypto_bigint::U384` / `U512`). It includes `divstep`, `divstep_precomp` and `msat` for Bernstein-Yang constant-time inversion (1,110 iterations for 384-bit, 1,479 for 512-bit). 64-bit targets only.
+Saturated 64-bit Montgomery arithmetic for all eight prime moduli (`F_p` and `F_n` of `secp384k1`, `secp512k1`, and—behind `--features finney`—`finney384` and `finney512`), in the shape RustCrypto's `primefield::fiat_monty_field_arithmetic!` expects (`[u64; 6]` / `[u64; 8]`, matching `crypto_bigint::U384` / `U512`). It includes `divstep`, `divstep_precomp` and `msat` for Bernstein-Yang constant-time inversion (1,110 iterations for 384-bit, 1,479 for 512-bit). 64-bit targets only.
 
 ### 2. `dettman-multiplication` + `unsaturated-solinas` (the `solinas` backend, default on 64-bit targets)
 
 Special-form arithmetic for `p = 2^k - c` on unsaturated limbs: a product is reduced by folding the high half back in with a multiplication by `c`, with no Montgomery conversion. This is how `libsecp256k1` implements its field (`5 x 52` limbs for a 256-bit prime), and `dettman-multiplication` is `fiat-crypto`'s verified synthesis of that multiplication algorithm.
 
-- **Limb layout:** Finney-384 uses 7 limbs (`6 x 55` bits `+ 54` bits); Finney-512 uses 9 limbs (`8 x 57` bits `+ 56` bits).
+- **Limb layout:** 384-bit fields (`secp384k1`, `Finney-384`) use 7 limbs (`6 x 55` bits `+ 54` bits); 512-bit fields (`secp512k1`, `Finney-512`) use 9 limbs (`8 x 57` bits `+ 56` bits). The emitted `tight`, `loose`, Dettman input, and Dettman output limb bounds are identical for both 384-bit primes and for both 512-bit primes.
 - **Why two generators:** with `c` of 28 / 29 bits, plain `unsaturated-solinas` `carry_mul` at 7 or 8 limbs (384-bit) or 9 to 11 limbs (512-bit) overflows 128-bit accumulators: the generator emits 256-bit integer types, which Rust does not have. It only fits at 9 limbs of about 43 bits for Finney-384 and 12 for Finney-512, which costs many more limb products. Dettman multiplication interleaves reduction with accumulation and stays within 128 bits at 7 / 9 limbs. So `mul` and `square` come from `dettman-multiplication`, and `carry`, `add`, `sub`, `opp`, `to_bytes`, `from_bytes` (none of which multiply limbs together) come from `unsaturated-solinas` over the same limb weights.
 - **`--inline`:** both are emitted with `--inline` so the small helpers inline across modules.
 
@@ -47,7 +47,7 @@ Special-form arithmetic for `p = 2^k - c` on unsaturated limbs: a product is red
 
 Each generator states its own bounds. The wrapper (`src/field_solinas.rs`) keeps every stored field element *tight* and is correct only if these containments hold, which they do:
 
-| | Finney-384 (limbs 0–5, limb 6) | Finney-512 (limbs 0–7, limb 8) |
+| | 384-bit fields (limbs 0–5, limb 6) | 512-bit fields (limbs 0–7, limb 8) |
 |---|---|---|
 | `tight` (stored form; `carry` output) | `<= 2^55`, `<= 2^54` | `<= 2^57`, `<= 2^56` |
 | `loose` (`add` / `sub` / `opp` output; `carry` input) | `<= 3 * 2^55`, `<= 3 * 2^54` | `<= 3 * 2^57`, `<= 3 * 2^56` |
@@ -68,7 +68,33 @@ The [Lean replay](../verification/README.md) reads the actual intervals from the
 `scripts/regen-fiat.sh` invokes `fiat_crypto` through a `./fiat_crypto` symlink so the generated header comment is path-independent across machines:
 
 ```sh
-# word-by-word-montgomery: F_p and F_n of both curves
+# default curves: secp384k1 (2^384 - 25454517) and secp512k1 (2^512 - 115401765)
+./fiat_crypto word-by-word-montgomery --lang Rust \
+    secp384k1_fe 64 '2^384 - 25454517' \
+    > src/fiat/secp384k1_fp_64.rs
+./fiat_crypto word-by-word-montgomery --lang Rust \
+    secp384k1_sc 64 '0xfffffffffffffffffffffffffffffffffffffffffffffffe86e734718d057d608e6711619496b4993b7dddc71b3d1467' \
+    > src/fiat/secp384k1_fn_64.rs
+./fiat_crypto word-by-word-montgomery --lang Rust \
+    secp512k1_fe 64 '2^512 - 115401765' \
+    > src/fiat/secp512k1_fp_64.rs
+./fiat_crypto word-by-word-montgomery --lang Rust \
+    secp512k1_sc 64 '0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe1b15e6d415349d8b211d4426113d4d10351674f79d6849b3ffe147daf2637909' \
+    > src/fiat/secp512k1_fn_64.rs
+./fiat_crypto dettman-multiplication --lang Rust --inline \
+    secp384k1_dett 64 7 54 2 '2^384 - 25454517' \
+    > src/fiat/secp384k1_fp_dettman.rs
+./fiat_crypto unsaturated-solinas --lang Rust --inline \
+    secp384k1_sol 64 7 '2^384 - 25454517' carry add sub opp to_bytes from_bytes \
+    > src/fiat/secp384k1_fp_solinas.rs
+./fiat_crypto dettman-multiplication --lang Rust --inline \
+    secp512k1_dett 64 9 56 2 '2^512 - 115401765' \
+    > src/fiat/secp512k1_fp_dettman.rs
+./fiat_crypto unsaturated-solinas --lang Rust --inline \
+    secp512k1_sol 64 9 '2^512 - 115401765' carry add sub opp to_bytes from_bytes \
+    > src/fiat/secp512k1_fp_solinas.rs
+
+# opt-in `--features finney`: Finney-384 (2^384 - 225114369) and Finney-512 (2^512 - 314258493)
 ./fiat_crypto word-by-word-montgomery --lang Rust \
     finney384_fe 64 '2^384 - 225114369' \
     > src/fiat/fp384_64.rs
@@ -81,16 +107,12 @@ The [Lean replay](../verification/README.md) reads the actual intervals from the
 ./fiat_crypto word-by-word-montgomery --lang Rust \
     finney512_sc 64 '0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffedd2794cdfcf7475fffe2f922d0c8587e7602d68aa9a8c11986d52c874fa9b077' \
     > src/fiat/fn512_64.rs
-
-# special form: Finney-384 F_p, 7 limbs (last limb 54 bits)
 ./fiat_crypto dettman-multiplication --lang Rust --inline \
     finney384_dett 64 7 54 2 '2^384 - 225114369' \
     > src/fiat/fp384_dettman.rs
 ./fiat_crypto unsaturated-solinas --lang Rust --inline \
     finney384_sol 64 7 '2^384 - 225114369' carry add sub opp to_bytes from_bytes \
     > src/fiat/fp384_solinas.rs
-
-# special form: Finney-512 F_p, 9 limbs (last limb 56 bits)
 ./fiat_crypto dettman-multiplication --lang Rust --inline \
     finney512_dett 64 9 56 2 '2^512 - 314258493' \
     > src/fiat/fp512_dettman.rs
@@ -103,6 +125,14 @@ The [Lean replay](../verification/README.md) reads the actual intervals from the
 
 | File | Generator | Limbs | SHA-256 |
 |---|---|---|---|
+| `src/fiat/secp384k1_fp_64.rs` | `word-by-word-montgomery` | `6 x u64` | `f8f4d42e85fd3e3e08a2ed66015810ecfd8cd5a8f5a7234670cde38316d43055` |
+| `src/fiat/secp384k1_fn_64.rs` | `word-by-word-montgomery` | `6 x u64` | `337df8d1f0f2035a27cf0785f7e69f43f1f81abbc91018da8114c22dfb9b6726` |
+| `src/fiat/secp512k1_fp_64.rs` | `word-by-word-montgomery` | `8 x u64` | `7028b95272553cc4e16718cba479e0bb2da1fc3082a6f484a8a14f9b1fd52fb1` |
+| `src/fiat/secp512k1_fn_64.rs` | `word-by-word-montgomery` | `8 x u64` | `55335b046c83582442274318c8d27e93453240fa03278f3d7017dce61c9cc2d4` |
+| `src/fiat/secp384k1_fp_dettman.rs` | `dettman-multiplication` | `7 x u64` | `8859a80e9ff5a002f84ce76e4967a356088ee177b0c0734af15156ccc2da482e` |
+| `src/fiat/secp384k1_fp_solinas.rs` | `unsaturated-solinas` | `7 x u64` | `904d8f81d0aa674c425fcf835e258dc95acc1a31dca106468f009df468855863` |
+| `src/fiat/secp512k1_fp_dettman.rs` | `dettman-multiplication` | `9 x u64` | `da93abaef981cd887120c475dd06678dbe1b3dc1a89484bd7482f33596674ef1` |
+| `src/fiat/secp512k1_fp_solinas.rs` | `unsaturated-solinas` | `9 x u64` | `1aff435e84d781198ebc9f057ff922ab70f215b5db9618336fd60ee4abcf035e` |
 | `src/fiat/fp384_64.rs` | `word-by-word-montgomery` | `6 x u64` | `de1d5d7ba09b62990aa1b9a92fa166e3a41fbd9f5c13b0111c3a44561002c0fd` |
 | `src/fiat/fn384_64.rs` | `word-by-word-montgomery` | `6 x u64` | `c1c047f91c6f367b4228a66156e960ba6dfd3c97895ebc64b306f7fde925db5b` |
 | `src/fiat/fp512_64.rs` | `word-by-word-montgomery` | `8 x u64` | `1ea0070d621a2da1423d8db1acbf60b0587cfa5833d55d78015ea3982f3a52fa` |

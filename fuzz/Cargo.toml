@@ -11,7 +11,7 @@ cargo-fuzz = true
 
 [dependencies]
 arbitrary = { version = "1", features = ["derive"] }
-finneycurves = { path = ".." }
+finneycurves = { path = "..", features = ["finney"] }
 libfuzzer-sys = "0.4"
 num-bigint = "0.4"
 

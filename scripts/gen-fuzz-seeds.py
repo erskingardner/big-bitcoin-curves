@@ -20,14 +20,32 @@ SEEDS = ROOT / "fuzz" / "seeds"
 CURVES = {
     "384": {
         "len": 48,
+        "p": 2**384 - 25454517,
+        "b": 10,
+        "n": 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFE86E734718D057D608E6711619496B4993B7DDDC71B3D1467,
+        "gx": 0xA7B1E206F9D3D7F8A4F19DE3DE57A6692A6877201701C7AF742DE371BCBBA9C4E77634F3FF4AD0C4A2BA9C395C21B3B7,
+        "gy": 0xB0E851823F76687991BEF698CF98C23C01A852AF26FF38E5FB3BF83731A9AE40599818792CF1A1952592789CA35E1ABC,
+    },
+    "512": {
+        "len": 64,
+        "p": 2**512 - 115401765,
+        "b": 3,
+        "n": 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFE1B15E6D415349D8B211D4426113D4D10351674F79D6849B3FFE147DAF2637909,
+        "gx": 0x5C09747717FD1CCBC3ACA3C3EF3C6D6AB648BFE2744A58DC60683C883961072CB21BC16CCC727FA042AC65DDA7549F812720C1A3A5718F1918141759F7C58C5A,
+        "gy": 0x83F6BB3A9C287FFE6BAB91DBFD2043C96840A8EE39079E51F6E56541520205FF365040DED04278BA63AD360A50DC7BE78B8C0A330BE59B0BCEAE671E6F3EBBBC,
+    },
+    "finney384": {
+        "len": 48,
         "p": 2**384 - 225114369,
+        "b": 7,
         "n": 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFE267AD6B9071C17330362EA374CBD1D5136432C91592E0C71,
         "gx": 1,
         "gy": 0x74CA6FBA6612E219B7E2E1100CA93B9CA808C90A692DF81D671C842FCEEAED9422614BEE9AECE32569BD9F8E6EEF0065,
     },
-    "512": {
+    "finney512": {
         "len": 64,
         "p": 2**512 - 314258493,
+        "b": 7,
         "n": 0xFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFEDD2794CDFCF7475FFFE2F922D0C8587E7602D68AA9A8C11986D52C874FA9B077,
         "gx": 2,
         "gy": 0x53BC462C8AF1C5D62098452AC975A06C798D8C3DD42A932A2D374C5AAD56C4B98FA5D711260D7E512638B64251CF3B6FCA419413C12543CBDCC79B77896B4DE2,
@@ -42,8 +60,8 @@ def be(value: int, length: int) -> bytes:
 def decode_seeds() -> dict[str, bytes]:
     out: dict[str, bytes] = {"sec1_identity": b"\x00", "empty": b""}
     for name, c in CURVES.items():
-        ln, p, n, gx, gy = c["len"], c["p"], c["n"], c["gx"], c["gy"]
-        assert (gy * gy - gx**3 - 7) % p == 0, f"generator of curve {name} is off-curve"
+        ln, p, b, n, gx, gy = c["len"], c["p"], c["b"], c["n"], c["gx"], c["gy"]
+        assert (gy * gy - gx**3 - b) % p == 0, f"generator of curve {name} is off-curve"
         x, y, neg_y = be(gx, ln), be(gy, ln), be(p - gy, ln)
         tag_g = bytes([2 + (gy & 1)])
         tag_neg_g = bytes([2 + ((p - gy) & 1)])
@@ -91,6 +109,7 @@ def decode_seeds() -> dict[str, bytes]:
 
 def diff_arith_seeds() -> dict[str, bytes]:
     c3, c5 = CURVES["384"], CURVES["512"]
+    f3, f5 = CURVES["finney384"], CURVES["finney512"]
 
     def pack(a3: int, b3: int, a5: int, b5: int) -> bytes:
         return be(a3, 48) + be(b3, 48) + be(a5, 64) + be(b5, 64)
@@ -104,6 +123,10 @@ def diff_arith_seeds() -> dict[str, bytes]:
         "p_and_p_plus_1": pack(c3["p"], c3["p"] + 1, c5["p"], c5["p"] + 1),
         "n_minus_1_and_n": pack(c3["n"] - 1, c3["n"], c5["n"] - 1, c5["n"]),
         "half_n": pack(c3["n"] // 2, c3["n"] // 2 + 1, c5["n"] // 2, c5["n"] // 2 + 1),
+        "finney_p_minus_1_and_2": pack(f3["p"] - 1, 2, f5["p"] - 1, 2),
+        "finney_p_and_p_plus_1": pack(f3["p"], f3["p"] + 1, f5["p"], f5["p"] + 1),
+        "finney_n_minus_1_and_n": pack(f3["n"] - 1, f3["n"], f5["n"] - 1, f5["n"]),
+        "finney_half_n": pack(f3["n"] // 2, f3["n"] // 2 + 1, f5["n"] // 2, f5["n"] // 2 + 1),
         "glv_half_width": pack(2**192 - 1, 2**192, 2**256 - 1, 2**256),
         "limb_boundaries": pack(
             2**64 - 1, (2**384 - 1) ^ (2**64 - 1), 2**64 - 1, (2**512 - 1) ^ (2**64 - 1)

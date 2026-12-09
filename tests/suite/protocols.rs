@@ -7,8 +7,10 @@
 //!   `AggNonce` infinity cancellation, `deterministic_sign`, and standard Schnorr verification)
 
 use elliptic_curve::{ff::PrimeField, ops::Reduce, point::AffineCoordinates};
+#[cfg(feature = "finney")]
+use finneycurves::{finney384, finney512};
 use finneycurves::{
-    finney384, finney512,
+    secp384k1, secp512k1,
     sha2::Digest,
     signature::{MultipartSigner, MultipartVerifier, Signer},
 };
@@ -319,10 +321,11 @@ macro_rules! impl_protocol_suite {
             s_eq_n[$len..].copy_from_slice(&big_to_be::<$len>(&n));
             assert!(Signature::from_bytes(&s_eq_n).is_err());
 
-            // Find first quadratic-twist x (non-square x^3 + 7) and ensure VerifyingKey rejects it
+            // Find first quadratic-twist x (non-square x^3 + b) and ensure VerifyingKey rejects it
+            let b_eq = BigUint::from_bytes_be($m::EQUATION_B.to_bytes().as_slice());
             for cand_x in 1u32..40 {
                 let cx = BigUint::from(cand_x);
-                let rhs = (&cx * &cx * &cx + 7u32) % &p;
+                let rhs = (&cx * &cx * &cx + &b_eq) % &p;
                 if mod_sqrt_3mod4(&rhs, &p).is_none() {
                     assert!(VerifyingKey::from_bytes(&big_to_be::<$len>(&cx)).is_err());
                     break;
@@ -457,7 +460,7 @@ macro_rules! impl_protocol_suite {
             use $m::ellswift::{EllSwiftPubKey, bip324_ecdh_xonly, ecdh_xonly_raw, xswiftec_inv};
 
             let p = parse_hex($m::MODULUS_HEX);
-            let b = BigUint::from(7u32);
+            let b = BigUint::from_bytes_be($m::EQUATION_B.to_bytes().as_slice());
             let neg3 = &p - 3u32;
             let c0_ref = mod_sqrt_3mod4(&neg3, &p).unwrap();
 
@@ -1224,6 +1227,37 @@ macro_rules! impl_protocol_suite {
 }
 
 impl_protocol_suite!(
+    mod_name: secp384k1,
+    field_len: 48,
+    comp_len: 49,
+    sig_len: 96,
+    ell_len: 96,
+    pubnonce_len: 98,
+    gy_is_odd: false,
+    fn_schnorr: secp384k1_schnorr_and_tweaking,
+    fn_ecdh: secp384k1_ecdh,
+    fn_ellswift: secp384k1_ellswift,
+    fn_musig2: secp384k1_musig2,
+    fn_musig2_hardening: secp384k1_musig2_hardening
+);
+
+impl_protocol_suite!(
+    mod_name: secp512k1,
+    field_len: 64,
+    comp_len: 65,
+    sig_len: 128,
+    ell_len: 128,
+    pubnonce_len: 130,
+    gy_is_odd: false,
+    fn_schnorr: secp512k1_schnorr_and_tweaking,
+    fn_ecdh: secp512k1_ecdh,
+    fn_ellswift: secp512k1_ellswift,
+    fn_musig2: secp512k1_musig2,
+    fn_musig2_hardening: secp512k1_musig2_hardening
+);
+
+#[cfg(feature = "finney")]
+impl_protocol_suite!(
     mod_name: finney384,
     field_len: 48,
     comp_len: 49,
@@ -1238,6 +1272,7 @@ impl_protocol_suite!(
     fn_musig2_hardening: finney384_musig2_hardening
 );
 
+#[cfg(feature = "finney")]
 impl_protocol_suite!(
     mod_name: finney512,
     field_len: 64,
