@@ -23,6 +23,7 @@ required-features = ["schnorr", "ecdh", "ellswift", "musig2"]
 
 [[example]]
 name = "ct_dudect"
+test = true
 required-features = ["schnorr", "ecdh", "ellswift", "musig2"]
 
 [features]

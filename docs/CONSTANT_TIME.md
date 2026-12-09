@@ -6,7 +6,7 @@ What the crate claims about secret-dependent execution, which checks back the cl
 
 - **The claim.** Code that handles secret keys, nonces and shared secrets executes no branch and makes no memory access whose direction or address depends on those secrets. The exceptions are the *declassification points* listed in [§3](#3-declassification-points): places where a value that is public by design (a validity flag, a public key, a public nonce) is branched on although it was computed from a secret.
 - **Deterministic check: Valgrind memcheck.** [`scripts/ctgrind.sh`](../scripts/ctgrind.sh) runs the compiled library with its secret inputs marked *undefined*; memcheck then reports every conditional jump and every memory access that depends on them. This is the technique of libsecp256k1's `ctime_tests`. Result: **194 checks per backend, no report, on each of the three backends, for both `aarch64` and `x86_64` builds**, with all three positive controls reported. CI runs it for every backend on every change. ([§2](#2-the-valgrind-check))
-- **Statistical check: `dudect`.** [`examples/ct_dudect.rs`](../examples/ct_dudect.rs) measures execution time for two classes of inputs and applies Welch's t-test. It sees what memcheck cannot: instructions whose latency depends on their operands. Result with data-independent timing enabled: **28/28 checks within the threshold on each backend**. CI runs it with `--strict`. ([§4](#4-timing-measurements-dudect))
+- **Statistical timing check.** The strict harness compares two input classes with Welch's t-test, including effects from operand-dependent instruction timing. On Apple M4 Max with DIT enabled, all 37 operations on each backend passed and both positive controls were detected. [Harness](../examples/ct_dudect.rs)
 - **Hardware caveat (Apple Silicon).** With `PSTATE.DIT` left at the operating-system default of `0`, the same binaries show a large, reproducible timing difference between small and random scalars in `split_scalar_glv` on the `solinas` and `bigint` backends. Memcheck finds no secret-dependent branch there, and the difference disappears when `PSTATE.DIT = 1` is set, with no change to the code. Callers that handle secrets on CPUs with `FEAT_DIT` should enable it; a `#![forbid(unsafe_code)]` library cannot. ([§4](#4-timing-measurements-dudect))
 - **Neither check is a proof**, and some protocol functions are covered only through their building blocks. [§7](#7-limits) says exactly what is not covered.
 
@@ -60,7 +60,7 @@ Exit status: `0` every check clean and every control reported; `1` a leak or a s
 | Group | `mul_base_ct_affine`, `mul_base_ct`, `mul_ct`, `mul_ct_affine` for each of the scalars; `mul_ct` and `mul_ct_affine` on the identity point; the generic `ProjectivePoint * Scalar` operator on a random point and on the generator | 40 |
 | Protocols | for a random and a small secret key: `ecdh::diffie_hellman_point`, `ecdh::diffie_hellman`, `schnorr::SigningKey::from`, Schnorr signing with the key *and* the auxiliary randomness secret, `ellswift::ecdh_xonly_raw`, `ellswift::bip324_ecdh_xonly` (both directions); `NonZeroScalar::from_repr` of three byte strings; `ellswift` `decode_xonly` of a secret encoding (random, `u = t = 0`, `u, t >= p`) | 18 |
 
-### Results
+### Valgrind results
 
 | Target | Backend | Checks | Clean | Positive controls reported | memcheck reports, all inside the controls |
 |---|---|---:|---:|---:|---|
@@ -103,7 +103,7 @@ libsecp256k1 has the same kind of points. Where the branch is inside its library
 | `musig2::Session::sign`, `sign_verified`, `deterministic_sign` | whether the public key computed from the secret key equals the one stored in the `SecNonce`, and its position in the key list | Whether the caller passed the right key. The public key is public. | none |
 | `ellswift::EllSwiftPubKey::create_from_secret*` | rejection sampling driven by a hash that absorbed the secret key | How many candidates were rejected before the returned encoding. The accepted candidate is published; libsecp256k1 declassifies the same hash state. | none |
 
-Not covered as whole functions by either check: MuSig2 nonce generation and partial signing, and ElligatorSwift key creation. Adding timing measurements for them is the obvious next step; covering them under Valgrind needs declassification hooks, i.e. a decision to allow a small amount of `unsafe` (or a `cfg`-gated companion crate).
+The timing harness measures both widths through MuSig2 nonce generation, stateful partial signing, ElligatorSwift secret-key creation, and raw ElligatorSwift ECDH. Each signing sample consumes a fresh nonce and prepares its public session before the clock starts. ElligatorSwift creation receives fresh auxiliary bytes for every sample so a class does not repeat a fixed set of rejection counts. Valgrind coverage of the functions with internal declassification points is still limited to their constituent operations.
 
 ---
 
@@ -115,20 +115,22 @@ For each operation the harness prepares two pools of 256 inputs (the two *classe
 
 It is a statistical test on a noisy quantity. A clean run is evidence that no leak of the size the sample can resolve exists between those two classes; it says nothing about other input classes.
 
+The uncropped sample needs at least 30 observations in each class. An inconclusive result fails the strict gate after its configured retries. A cropped subset with insufficient observations is skipped. Equal constant samples score zero, while different constant durations give an infinite absolute score. On AArch64 the harness checks `FEAT_DIT` before accessing the register and reports the measured state.
+
 ```sh
 # as gated in CI (PSTATE.DIT = 1 on AArch64):
 cargo run --release --example ct_dudect -- --enable-dit --scale 4 --strict --retries 2
 RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo run --release --example ct_dudect -- --enable-dit --scale 4 --strict --retries 2
 RUSTFLAGS='--cfg finneycurves_backend="fiat"'   cargo run --release --example ct_dudect -- --enable-dit --scale 4 --strict --retries 2
 
-# without --enable-dit the process runs with the OS default (PSTATE.DIT = 0)
+# Omitting --enable-dit preserves the current thread's DIT state.
 ```
 
 `--strict` makes any check over the threshold a failure. `--retries 2` re-measures such a check up to two more times, each time with fresh inputs and twice the samples, and fails only if **every** measurement is over the threshold: a real leak grows with the sample size and reproduces, a scheduling artifact does not. `--scale` multiplies the sample counts.
 
 ### Results
 
-Apple M4 Max, macOS, `rustc 1.100.1 --release`, `--scale 4 --retries 2`, one run per column. Cells are `MAX|t|` of the final measurement. † = over the threshold in the first measurement and within it when re-measured. **Bold** = over the threshold in all three measurements.
+The tables below record the earlier 28-operation comparison with DIT on and off on Apple M4 Max, macOS, `rustc 1.100.1 --release`, `--scale 4 --retries 2`, one run per column. Cells are `MAX|t|` of the final measurement. † = over the threshold in the first measurement and within it when re-measured. **Bold** = over the threshold in all three measurements.
 
 | Backend | DIT | Checks within `4.50` | Largest `MAX\|t\|` among checks | Passed only when re-measured | Controls (`MAX\|t\|`, must exceed `15`) |
 |---|---|---:|---:|---:|---|
@@ -182,11 +184,11 @@ With `PSTATE.DIT = 0`, which is what a macOS process gets unless it asks otherwi
 - Finney-512 `mul_ct` shows a far smaller difference between the same two classes on `bigint`.
 - The `fiat` backend shows nothing.
 
-Three facts locate the cause. Memcheck reports no secret-dependent branch or memory access in `split_scalar_glv` on any backend (§2). The two affected backends share their scalar field (`crypto-bigint`), and `fiat` has its own. And setting `PSTATE.DIT = 1` removes the difference without recompiling. So this is data-dependent *instruction* timing inside the CPU, which is exactly what `FEAT_DIT` exists to switch off; the code has nothing left to fix.
+Memcheck reported no secret-dependent branch or memory access in these compiled `split_scalar_glv` paths. The two affected backends share their scalar field implementation. Setting `PSTATE.DIT = 1` removed the measured difference in the same binaries. These observations are consistent with operand-dependent instruction latency on the tested processor.
 
 What it means in practice:
 
-- A uniformly random key or nonce has a zero 64-bit limb with probability `2^-64` per limb, so this does not expose properly generated secrets. It does expose *structured* secret scalars, such as small ones.
+- A uniformly sampled 64-bit word is zero with probability `2^-64`. The timing run measured small and random scalar classes. Leakage for other operand distributions remains unquantified.
 - The measurement compares two input classes. It does not show that small values are the only operand pattern the CPU treats differently, which is the reason to enable DIT rather than to reason about which inputs are safe.
 - **Recommendation:** on AArch64 CPUs that implement `FEAT_DIT` (Apple silicon among them), set `PSTATE.DIT = 1` around secret-key operations. The library is `#![forbid(unsafe_code)]` and cannot execute `msr dit, #1` itself; `set_arm64_dit` in [`examples/ct_dudect.rs`](../examples/ct_dudect.rs) shows the sequence. On x86 the corresponding mode (`DOITM`) can only be enabled by the operating system.
 - Enabling DIT costs some speed, because it turns those fast paths off: on this machine scalar inversion takes about 11% longer on Finney-384 and 27% longer on Finney-512.
@@ -233,9 +235,10 @@ The same holds for `finneycurves::finney384::*` and `finneycurves::finney512::*`
 | `ecdh::diffie_hellman_custom` | constant-time up to the validity flag (§3); the callback is the caller's | through its building blocks |
 | `ellswift::EllSwiftPubKey::decode_xonly` | constant-time | Valgrind; dudect (`ellswift::decode`) |
 | `ellswift::EllSwiftPubKey::decode_point` | the same computation, then one always-taken branch (§3) | through `decode_xonly` |
-| `ellswift::ecdh_xonly_raw`, `bip324_ecdh_xonly` | constant-time | Valgrind |
-| `ellswift::EllSwiftPubKey::create_from_secret*` | secret key on the constant-time path, then public rejection sampling (§3) | through its building blocks |
-| `musig2::nonce_gen*`, `Session::sign`, `Session::sign_verified`, `deterministic_sign` | secret scalars and nonces on the constant-time path; branches on public values (§3) | through their building blocks |
+| `ellswift::ecdh_xonly_raw`, `bip324_ecdh_xonly` | constant-time | Valgrind, plus dudect on the raw exchange |
+| `ellswift::EllSwiftPubKey::create_from_secret*` | secret-derived rejection sampling (§3) | dudect on the explicit-aux entry point |
+| `musig2::nonce_gen*`, `Session::sign` | secret scalars and nonces with branches on declassified values (§3) | dudect on `nonce_gen_internal` and `Session::sign` |
+| `Session::sign_verified`, `deterministic_sign` | secret arithmetic followed by public partial verification | through their building blocks |
 | `verify`, `verify_batch`, `musig2::partial_sig_verify`, `double_mul_vartime`, `double_mul_affine_vartime`, `mul_vartime`, `invert_vartime`, ElligatorSwift encoding of a public point | **variable-time, public inputs only** | used as the positive control |
 | `from_hex_vartime` | variable-time, compile-time constants only | n/a |
 
@@ -243,9 +246,9 @@ The same holds for `finneycurves::finney384::*` and `finneycurves::finney512::*`
 
 ## 7. Limits
 
-- **The Valgrind verdict is per build and per input set.** It covers `aarch64` and `x86_64` Linux builds with `rustc 1.100.1` at `opt-level = 3`. Other compilers, other optimization levels, and 32-bit and WebAssembly builds (which CI compiles) are not checked for timing by either method.
+- **The Valgrind verdict is per build and per input set.** It covers `aarch64` and `x86_64` Linux builds with `rustc 1.100.1` at `opt-level = 3`. Timing remains unmeasured on 32-bit and WebAssembly targets. CI runs functional tests in 32-bit WebAssembly.
 - **The timing measurements are statistical.** They compare two input classes per operation at a finite sample size, on one machine. They were recorded on Apple M4 Max; CI repeats them on GitHub's Linux and macOS runners. No measurement has been made on other `x86_64` or `aarch64` hardware.
 - **Data-independent timing is the caller's responsibility.** A `#![forbid(unsafe_code)]` library cannot set `PSTATE.DIT` (AArch64) or `DOITM` (x86, where only the operating system can). See §4.
-- **Some protocol functions are covered only through their building blocks** (§3): MuSig2 nonce generation and partial signing, ElligatorSwift key creation, and the `Result`-returning wrappers.
+- **Whole-function coverage varies by method.** The timing harness exercises MuSig2 nonce generation and partial signing and ElligatorSwift key creation, including their internal declassification points. Valgrind checks their constituent operations. The per-function table in §6 lists the coverage of the remaining wrappers.
 - **Wiping is best-effort and stops at the arithmetic.** The protocol functions and the two constant-time multiplication cores zeroize the named values that hold a key or a nonce, or that either can be read back from: byte encodings, masked keys, pre-reduction digests, the recoded digits, the GLV halves, partial sums and un-normalized results. Hasher state is wiped by `sha2` (`zeroize` feature). This follows what libsecp256k1 clears in the corresponding functions, and adds the GLV halves, which it leaves. Temporaries inside the field, scalar and group arithmetic (`decompose_scalar` and `primeorder::LookupTable` included) are not wiped, the compiler may leave copies in registers or dead stack slots, and neither check looks for any of that.
 - **Not in scope:** power and electromagnetic side channels, fault injection, and speculative-execution attacks.
