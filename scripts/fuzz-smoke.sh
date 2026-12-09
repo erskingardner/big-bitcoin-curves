@@ -30,11 +30,14 @@ fi
 python3 "$ROOT/scripts/gen-fuzz-seeds.py" --check
 
 cd "$ROOT/fuzz"
+# cargo-fuzz builds for the triple it was itself compiled for unless told otherwise, and its
+# prebuilt Linux release is a musl binary. Name the toolchain's own host instead.
+HOST="$(rustc -vV | sed -n 's/^host: //p')"
 for target in "${TARGETS[@]}"; do
     corpus="$ROOT/fuzz/corpus/$target"
     mkdir -p "$corpus"
     echo "=== $target: ${SECONDS_PER_TARGET}s ==="
-    RUSTC_BOOTSTRAP=1 cargo fuzz run -s none "$target" \
+    RUSTC_BOOTSTRAP=1 cargo fuzz run -s none --target "$HOST" "$target" \
         "$corpus" "$ROOT/fuzz/seeds/$target" \
         -- -max_total_time="$SECONDS_PER_TARGET" -print_final_stats=1
 done
