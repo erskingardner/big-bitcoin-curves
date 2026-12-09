@@ -1,4 +1,7 @@
-//! Finney-384 (`secp384k1`): `y^2 = x^3 + 7` over `p = 2^384 - 225,114,369`.
+//! Finney-384 (`roasbeef/finneycurves`): `y^2 = x^3 + 7` over `p = 2^384 - 225,114,369`.
+//!
+//! Enabled via the opt-in `finney` Cargo feature (`--features finney`). See
+//! `docs/SAFECURVES_AND_ECOSYSTEM.md` for how Finney-384 compares with [`crate::secp384k1`].
 //!
 //! # Point Validation Warning
 //!
@@ -48,12 +51,9 @@ pub const GENERATOR_Y: FieldElement = FieldElement::from_hex_vartime(
     "74ca6fba6612e219b7e2e1100ca93b9ca808c90a692df81d671c842fceeaed9422614bee9aece32569bd9f8e6eef0065",
 );
 
-/// Finney-384 (`secp384k1`) curve marker type.
+/// Finney-384 (`roasbeef/finneycurves`) curve marker type.
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, PartialOrd, Ord)]
 pub struct Finney384;
-
-/// Systematic curve alias.
-pub type Secp384k1 = Finney384;
 
 impl elliptic_curve::Curve for Finney384 {
     /// 48-byte serialized field elements and scalars.

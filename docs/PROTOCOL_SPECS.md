@@ -1,6 +1,9 @@
-# Protocol Specifications & Go Interoperability Contract
+# Protocol Specifications & C / Go Interoperability Contract
 
-This document specifies the Phase 2 protocol layer of `finneycurves-rs` across **Finney-384 (`secp384k1`, `SHA-384`)** and **Finney-512 (`secp512k1` candidate, `SHA-512`)**:
+This document specifies the Phase 2 protocol layer of `finneycurves-rs`:
+
+- **Default curves (`secp384k1` & `secp512k1`):** Every protocol module (`schnorr`, `ecdh`, `ellswift`, `musig2`) uses the domain-separation tags published in `github.com/callebtc/secp384k1` (`SHA-384`) and `github.com/callebtc/libsecp512k1` (`SHA-512`) and is cross-checked live against those C libraries via [`scripts/crosscheck-c.sh`](../scripts/crosscheck-c.sh) (see [`docs/SAFECURVES_AND_ECOSYSTEM.md`](SAFECURVES_AND_ECOSYSTEM.md) §4 for the side-by-side tag comparison).
+- **Opt-in Finney curves (`--features finney`: `finney384` & `finney512`):** Cross-checked live against `github.com/roasbeef/finneycurves` (`SHA-384` / `SHA-512`) via [`scripts/crosscheck-go.sh`](../scripts/crosscheck-go.sh), with explicit `status` tags distinguishing upstream-verified Go tags from `draft-finneycurves-rs` tags detailed below:
 
 - **Milestone A:** BIP-340-style Schnorr signatures (`schnorr`), Taproot x-only key tweaking (`tweak_add`, `check_tweaked`), zero-`alloc` batch verification (`verify_batch`), and constant-time ECDH (`ecdh`).
 - **Milestone B:** BIP-324 ElligatorSwift (`ellswift`: constant-time `XSwiftEC`, 8-case `XSwiftECInv`, uniform `96`-byte / `128`-byte public-key encoding, and v2 transport XDH).

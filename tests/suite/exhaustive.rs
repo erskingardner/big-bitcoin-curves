@@ -1,8 +1,11 @@
 //! Milestone 3: Exhaustive small-curve tests of `primeorder`'s `EquationAIsZero`
-//! group law (`y^2 = x^3 + b`) and differential point-operation tests on the
-//! real Finney-384 and Finney-512 curves against `RefCurve` (`num-bigint`).
+//! group law (`y^2 = x^3 + b`) and differential point-operation tests on
+//! `secp384k1` and `secp512k1` (plus Finney-384 and Finney-512 under `--features finney`)
+//! against `RefCurve` (`num-bigint`).
 
+#[cfg(feature = "finney")]
 use crate::parameters::{FINNEY_384_PARAMS, FINNEY_512_PARAMS};
+use crate::parameters::{SECP384K1_PARAMS, SECP512K1_PARAMS};
 use crate::ref_math::{RefCurve, RefPoint, is_probable_prime, mod_mul, parse_hex};
 use core::{
     iter::{Product, Sum},
@@ -24,7 +27,9 @@ use elliptic_curve::{
     subtle::{Choice, ConditionallySelectable, ConstantTimeEq, CtOption},
     zeroize::DefaultIsZeroes,
 };
+#[cfg(feature = "finney")]
 use finneycurves::{finney384, finney512};
+use finneycurves::{secp384k1, secp512k1};
 use num_bigint::BigUint;
 use primefield::{FieldExt, PrimeFieldExt};
 use primeorder::{PrimeCurveParams, point_arithmetic};
@@ -692,199 +697,114 @@ fn big_to_be<const N: usize>(v: &BigUint) -> [u8; N] {
     out
 }
 
-fn aff384_to_ref(pt: &finney384::AffinePoint) -> RefPoint {
-    if bool::from(pt.is_identity()) {
-        RefPoint::Infinity
-    } else {
-        RefPoint::Affine {
-            x: BigUint::from_bytes_be(pt.x().as_slice()),
-            y: BigUint::from_bytes_be(pt.y().as_slice()),
-        }
-    }
-}
+macro_rules! impl_real_curve_exhaustive_checks {
+    ($suite_mod:ident, $m:ident, $params:expr, $len:literal) => {
+        mod $suite_mod {
+            use super::*;
 
-fn aff512_to_ref(pt: &finney512::AffinePoint) -> RefPoint {
-    if bool::from(pt.is_identity()) {
-        RefPoint::Infinity
-    } else {
-        RefPoint::Affine {
-            x: BigUint::from_bytes_be(pt.x().as_slice()),
-            y: BigUint::from_bytes_be(pt.y().as_slice()),
-        }
-    }
-}
-
-#[test]
-fn real_curves_edge_points_and_endomorphism_match_reference() {
-    // Finney-384
-    {
-        let p = parse_hex(FINNEY_384_PARAMS.p_hex);
-        let n = parse_hex(FINNEY_384_PARAMS.n_hex);
-        let beta = parse_hex(FINNEY_384_PARAMS.beta_hex);
-        let ref_curve = RefCurve::new(p.clone(), BigUint::from(7u32));
-        let ref_g = RefPoint::Affine {
-            x: parse_hex(FINNEY_384_PARAMS.gx_hex),
-            y: parse_hex(FINNEY_384_PARAMS.gy_hex),
-        };
-
-        let g_aff = finney384::GENERATOR;
-        let g = finney384::ProjectivePoint::GENERATOR;
-        let id = finney384::ProjectivePoint::IDENTITY;
-
-        assert!(bool::from(finney384::is_on_curve(
-            &finney384::GENERATOR_X,
-            &finney384::GENERATOR_Y
-        )));
-        assert!(!bool::from(finney384::is_on_curve(
-            &finney384::GENERATOR_X,
-            &(finney384::GENERATOR_Y + finney384::FieldElement::ONE)
-        )));
-
-        assert_eq!(aff384_to_ref(&g_aff), ref_g);
-        assert_eq!(g + id, g);
-        assert_eq!(id + g, g);
-        assert_eq!(g + (-g), id);
-        assert_eq!(
-            aff384_to_ref(&Double::double(&g).to_affine()),
-            ref_curve.double(&ref_g)
-        );
-        assert_eq!(
-            aff384_to_ref(&(Double::double(&g) + g_aff).to_affine()),
-            ref_curve.add(&ref_curve.double(&ref_g), &ref_g)
-        );
-
-        let n_m1 = finney384::Scalar::from_repr(big_to_be::<48>(&(&n - 1u32)).into()).unwrap();
-        assert_eq!(g * n_m1, -g);
-
-        assert_eq!(finney384::endomorphism_projective(&id), id);
-        let phi_g = finney384::endomorphism_projective(&g);
-        let phi2_g = finney384::endomorphism_projective(&phi_g);
-        assert_eq!(phi_g, g * finney384::LAMBDA);
-        assert_eq!(
-            aff384_to_ref(&phi_g.to_affine()),
-            RefPoint::Affine {
-                x: mod_mul(&beta, &parse_hex(FINNEY_384_PARAMS.gx_hex), &p),
-                y: parse_hex(FINNEY_384_PARAMS.gy_hex),
+            fn aff_to_ref(pt: &$m::AffinePoint) -> RefPoint {
+                if bool::from(pt.is_identity()) {
+                    RefPoint::Infinity
+                } else {
+                    RefPoint::Affine {
+                        x: BigUint::from_bytes_be(pt.x().as_slice()),
+                        y: BigUint::from_bytes_be(pt.y().as_slice()),
+                    }
+                }
             }
-        );
-        assert_eq!(g + phi_g + phi2_g, id);
-    }
 
-    // Finney-512
-    {
-        let p = parse_hex(FINNEY_512_PARAMS.p_hex);
-        let n = parse_hex(FINNEY_512_PARAMS.n_hex);
-        let beta = parse_hex(FINNEY_512_PARAMS.beta_hex);
-        let ref_curve = RefCurve::new(p.clone(), BigUint::from(7u32));
-        let ref_g = RefPoint::Affine {
-            x: parse_hex(FINNEY_512_PARAMS.gx_hex),
-            y: parse_hex(FINNEY_512_PARAMS.gy_hex),
-        };
+            #[test]
+            fn edge_points_and_endomorphism_match_reference() {
+                let p = parse_hex($params.p_hex);
+                let n = parse_hex($params.n_hex);
+                let beta = parse_hex($params.beta_hex);
+                let ref_curve = RefCurve::new(p.clone(), BigUint::from($params.b));
+                let ref_g = RefPoint::Affine {
+                    x: parse_hex($params.gx_hex),
+                    y: parse_hex($params.gy_hex),
+                };
 
-        let g_aff = finney512::GENERATOR;
-        let g = finney512::ProjectivePoint::GENERATOR;
-        let id = finney512::ProjectivePoint::IDENTITY;
+                let g_aff = $m::GENERATOR;
+                let g = $m::ProjectivePoint::GENERATOR;
+                let id = $m::ProjectivePoint::IDENTITY;
 
-        assert!(bool::from(finney512::is_on_curve(
-            &finney512::GENERATOR_X,
-            &finney512::GENERATOR_Y
-        )));
-        assert!(!bool::from(finney512::is_on_curve(
-            &finney512::GENERATOR_X,
-            &(finney512::GENERATOR_Y + finney512::FieldElement::ONE)
-        )));
+                assert!(bool::from($m::is_on_curve(&$m::GENERATOR_X, &$m::GENERATOR_Y)));
+                assert!(!bool::from($m::is_on_curve(
+                    &$m::GENERATOR_X,
+                    &($m::GENERATOR_Y + $m::FieldElement::ONE)
+                )));
 
-        assert_eq!(aff512_to_ref(&g_aff), ref_g);
-        assert_eq!(g + id, g);
-        assert_eq!(id + g, g);
-        assert_eq!(g + (-g), id);
-        assert_eq!(
-            aff512_to_ref(&Double::double(&g).to_affine()),
-            ref_curve.double(&ref_g)
-        );
-        assert_eq!(
-            aff512_to_ref(&(Double::double(&g) + g_aff).to_affine()),
-            ref_curve.add(&ref_curve.double(&ref_g), &ref_g)
-        );
+                assert_eq!(aff_to_ref(&g_aff), ref_g);
+                assert_eq!(g + id, g);
+                assert_eq!(id + g, g);
+                assert_eq!(g + (-g), id);
+                assert_eq!(
+                    aff_to_ref(&Double::double(&g).to_affine()),
+                    ref_curve.double(&ref_g)
+                );
+                assert_eq!(
+                    aff_to_ref(&(Double::double(&g) + g_aff).to_affine()),
+                    ref_curve.add(&ref_curve.double(&ref_g), &ref_g)
+                );
 
-        let n_m1 = finney512::Scalar::from_repr(big_to_be::<64>(&(&n - 1u32)).into()).unwrap();
-        assert_eq!(g * n_m1, -g);
+                let n_m1 = $m::Scalar::from_repr(big_to_be::<$len>(&(&n - 1u32)).into()).unwrap();
+                assert_eq!(g * n_m1, -g);
 
-        assert_eq!(finney512::endomorphism_projective(&id), id);
-        let phi_g = finney512::endomorphism_projective(&g);
-        let phi2_g = finney512::endomorphism_projective(&phi_g);
-        assert_eq!(phi_g, g * finney512::LAMBDA);
-        assert_eq!(
-            aff512_to_ref(&phi_g.to_affine()),
-            RefPoint::Affine {
-                x: mod_mul(&beta, &parse_hex(FINNEY_512_PARAMS.gx_hex), &p),
-                y: parse_hex(FINNEY_512_PARAMS.gy_hex),
+                assert_eq!($m::endomorphism_projective(&id), id);
+                let phi_g = $m::endomorphism_projective(&g);
+                let phi2_g = $m::endomorphism_projective(&phi_g);
+                assert_eq!(phi_g, g * $m::LAMBDA);
+                assert_eq!(
+                    aff_to_ref(&phi_g.to_affine()),
+                    RefPoint::Affine {
+                        x: mod_mul(&beta, &parse_hex($params.gx_hex), &p),
+                        y: parse_hex($params.gy_hex),
+                    }
+                );
+                assert_eq!(g + phi_g + phi2_g, id);
             }
-        );
-        assert_eq!(g + phi_g + phi2_g, id);
-    }
+
+            proptest! {
+                #![proptest_config(ProptestConfig::with_cases(16))]
+
+                #[test]
+                fn differential_group_ops(k1_raw in any::<[u8; $len]>(), k2_raw in any::<[u8; $len]>()) {
+                    let p = parse_hex($params.p_hex);
+                    let n = parse_hex($params.n_hex);
+                    let ref_curve = RefCurve::new(p, BigUint::from($params.b));
+                    let ref_g = RefPoint::Affine {
+                        x: parse_hex($params.gx_hex),
+                        y: parse_hex($params.gy_hex),
+                    };
+
+                    let k1_big = BigUint::from_bytes_be(&k1_raw) % &n;
+                    let k2_big = BigUint::from_bytes_be(&k2_raw) % &n;
+                    let k1 = $m::Scalar::from_repr(big_to_be::<$len>(&k1_big).into()).unwrap();
+                    let k2 = $m::Scalar::from_repr(big_to_be::<$len>(&k2_big).into()).unwrap();
+
+                    let g = $m::ProjectivePoint::GENERATOR;
+                    let p1 = g * k1;
+                    let p2 = g.mul_vartime(&k2);
+                    let ref_p1 = ref_curve.scalar_mul(&k1_big, &ref_g);
+                    let ref_p2 = ref_curve.scalar_mul(&k2_big, &ref_g);
+
+                    assert_eq!(aff_to_ref(&p1.to_affine()), ref_p1);
+                    assert_eq!(aff_to_ref(&p2.to_affine()), ref_p2);
+                    assert_eq!(aff_to_ref(&(p1 + p2).to_affine()), ref_curve.add(&ref_p1, &ref_p2));
+                    assert_eq!(aff_to_ref(&(p1 + p2.to_affine()).to_affine()), ref_curve.add(&ref_p1, &ref_p2));
+                    assert_eq!(aff_to_ref(&(p1 - p2).to_affine()), ref_curve.add(&ref_p1, &ref_curve.neg(&ref_p2)));
+                    assert_eq!(aff_to_ref(&Double::double(&p1).to_affine()), ref_curve.double(&ref_p1));
+                    assert_eq!($m::endomorphism_projective(&p1), p1 * $m::LAMBDA);
+                }
+            }
+        }
+    };
 }
 
-proptest! {
-    #![proptest_config(ProptestConfig::with_cases(16))]
+impl_real_curve_exhaustive_checks!(secp384k1_group, secp384k1, SECP384K1_PARAMS, 48);
+impl_real_curve_exhaustive_checks!(secp512k1_group, secp512k1, SECP512K1_PARAMS, 64);
 
-    #[test]
-    fn differential_finney384_group_ops(k1_raw in any::<[u8; 48]>(), k2_raw in any::<[u8; 48]>()) {
-        let p = parse_hex(FINNEY_384_PARAMS.p_hex);
-        let n = parse_hex(FINNEY_384_PARAMS.n_hex);
-        let ref_curve = RefCurve::new(p, BigUint::from(7u32));
-        let ref_g = RefPoint::Affine {
-            x: parse_hex(FINNEY_384_PARAMS.gx_hex),
-            y: parse_hex(FINNEY_384_PARAMS.gy_hex),
-        };
-
-        let k1_big = BigUint::from_bytes_be(&k1_raw) % &n;
-        let k2_big = BigUint::from_bytes_be(&k2_raw) % &n;
-        let k1 = finney384::Scalar::from_repr(big_to_be::<48>(&k1_big).into()).unwrap();
-        let k2 = finney384::Scalar::from_repr(big_to_be::<48>(&k2_big).into()).unwrap();
-
-        let g = finney384::ProjectivePoint::GENERATOR;
-        let p1 = g * k1;
-        let p2 = g.mul_vartime(&k2);
-        let ref_p1 = ref_curve.scalar_mul(&k1_big, &ref_g);
-        let ref_p2 = ref_curve.scalar_mul(&k2_big, &ref_g);
-
-        assert_eq!(aff384_to_ref(&p1.to_affine()), ref_p1);
-        assert_eq!(aff384_to_ref(&p2.to_affine()), ref_p2);
-        assert_eq!(aff384_to_ref(&(p1 + p2).to_affine()), ref_curve.add(&ref_p1, &ref_p2));
-        assert_eq!(aff384_to_ref(&(p1 + p2.to_affine()).to_affine()), ref_curve.add(&ref_p1, &ref_p2));
-        assert_eq!(aff384_to_ref(&(p1 - p2).to_affine()), ref_curve.add(&ref_p1, &ref_curve.neg(&ref_p2)));
-        assert_eq!(aff384_to_ref(&Double::double(&p1).to_affine()), ref_curve.double(&ref_p1));
-        assert_eq!(finney384::endomorphism_projective(&p1), p1 * finney384::LAMBDA);
-    }
-
-    #[test]
-    fn differential_finney512_group_ops(k1_raw in any::<[u8; 64]>(), k2_raw in any::<[u8; 64]>()) {
-        let p = parse_hex(FINNEY_512_PARAMS.p_hex);
-        let n = parse_hex(FINNEY_512_PARAMS.n_hex);
-        let ref_curve = RefCurve::new(p, BigUint::from(7u32));
-        let ref_g = RefPoint::Affine {
-            x: parse_hex(FINNEY_512_PARAMS.gx_hex),
-            y: parse_hex(FINNEY_512_PARAMS.gy_hex),
-        };
-
-        let k1_big = BigUint::from_bytes_be(&k1_raw) % &n;
-        let k2_big = BigUint::from_bytes_be(&k2_raw) % &n;
-        let k1 = finney512::Scalar::from_repr(big_to_be::<64>(&k1_big).into()).unwrap();
-        let k2 = finney512::Scalar::from_repr(big_to_be::<64>(&k2_big).into()).unwrap();
-
-        let g = finney512::ProjectivePoint::GENERATOR;
-        let p1 = g * k1;
-        let p2 = g.mul_vartime(&k2);
-        let ref_p1 = ref_curve.scalar_mul(&k1_big, &ref_g);
-        let ref_p2 = ref_curve.scalar_mul(&k2_big, &ref_g);
-
-        assert_eq!(aff512_to_ref(&p1.to_affine()), ref_p1);
-        assert_eq!(aff512_to_ref(&p2.to_affine()), ref_p2);
-        assert_eq!(aff512_to_ref(&(p1 + p2).to_affine()), ref_curve.add(&ref_p1, &ref_p2));
-        assert_eq!(aff512_to_ref(&(p1 + p2.to_affine()).to_affine()), ref_curve.add(&ref_p1, &ref_p2));
-        assert_eq!(aff512_to_ref(&(p1 - p2).to_affine()), ref_curve.add(&ref_p1, &ref_curve.neg(&ref_p2)));
-        assert_eq!(aff512_to_ref(&Double::double(&p1).to_affine()), ref_curve.double(&ref_p1));
-        assert_eq!(finney512::endomorphism_projective(&p1), p1 * finney512::LAMBDA);
-    }
-}
+#[cfg(feature = "finney")]
+impl_real_curve_exhaustive_checks!(finney384_group, finney384, FINNEY_384_PARAMS, 48);
+#[cfg(feature = "finney")]
+impl_real_curve_exhaustive_checks!(finney512_group, finney512, FINNEY_512_PARAMS, 64);

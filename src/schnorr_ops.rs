@@ -1,6 +1,7 @@
 //! BIP-340-style Schnorr signatures, x-only Taproot key tweaking, and zero-`alloc` batch
-//! verification instantiated for [`crate::finney384::schnorr`] (`SHA-384`, 48B keys, 96B sigs)
-//! and [`crate::finney512::schnorr`] (`SHA-512`, 64B keys, 128B sigs).
+//! verification instantiated for [`crate::secp384k1::schnorr`] (`SHA-384`, 48B keys, 96B sigs)
+//! and [`crate::secp512k1::schnorr`] (`SHA-512`, 64B keys, 128B sigs), plus `finney384` /
+//! `finney512` under `--features finney`.
 //!
 //! # Interoperability & Specification Status
 //!

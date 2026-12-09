@@ -1,7 +1,7 @@
 //! Addition chains for fixed public exponents of the shape
 //! `(2^ones - 1) * 2^tail_bits + tail`.
 //!
-//! Both Finney primes are `p = 2^k - c` with a small `c`, so the two exponents the
+//! Every curve prime in this crate is `p = 2^k - c` with a small `c`, so the two exponents the
 //! base field needs — `(p + 1) / 4` for square roots and `p - 2` for Fermat inversion —
 //! are a long run of one bits followed by a short tail. `x^(2^ones - 1)` costs
 //! `ones - 1` squarings plus roughly `2 * log2(ones)` multiplications, against one
@@ -148,6 +148,30 @@ mod tests {
         );
     }
 
+    #[test]
+    fn secp_exponents_round_trip() {
+        let p384 = crate::secp384k1::MODULUS;
+        let sqrt384 = p384.as_ref().wrapping_add(&U384::ONE).shr_vartime(2);
+        let inv384 = p384.as_ref().wrapping_sub(&U384::from_u8(2));
+        let c = OnesTail::of(&sqrt384);
+        assert_eq!((c.ones, c.tail_bits, c.tail), (359, 23, 0x001E_E613));
+        assert_eq!(rebuild::<{ U384::LIMBS }>(&c), sqrt384);
+        let c = OnesTail::of(&inv384);
+        assert_eq!((c.ones, c.tail_bits, c.tail), (359, 25, 0x007B_9849));
+        assert_eq!(rebuild::<{ U384::LIMBS }>(&c), inv384);
+
+        let p512 = crate::secp512k1::MODULUS;
+        let sqrt512 = p512.as_ref().wrapping_add(&U512::ONE).shr_vartime(2);
+        let inv512 = p512.as_ref().wrapping_sub(&U512::from_u8(2));
+        let c = OnesTail::of(&sqrt512);
+        assert_eq!((c.ones, c.tail_bits, c.tail), (485, 25, 0x0047_C6F7));
+        assert_eq!(rebuild::<{ U512::LIMBS }>(&c), sqrt512);
+        let c = OnesTail::of(&inv512);
+        assert_eq!((c.ones, c.tail_bits, c.tail), (485, 27, 0x011F_1BD9));
+        assert_eq!(rebuild::<{ U512::LIMBS }>(&c), inv512);
+    }
+
+    #[cfg(feature = "finney")]
     #[test]
     fn finney_exponents_round_trip() {
         let p384 = crate::finney384::MODULUS;

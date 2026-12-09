@@ -40,7 +40,7 @@ use finneycurves::{
         ops::Reduce,
         point::AffineCoordinates,
     },
-    finney384, finney512,
+    secp384k1, secp512k1,
 };
 
 const NUM_PERCENTILES: usize = 20;
@@ -446,8 +446,8 @@ macro_rules! protocol_timings {
         }
     };
 }
-protocol_timings!(protocols384, finney384, 48, 96);
-protocol_timings!(protocols512, finney512, 64, 128);
+protocol_timings!(protocols384, secp384k1, 48, 96);
+protocol_timings!(protocols512, secp512k1, 64, 128);
 
 #[allow(clippy::too_many_lines)]
 fn main() {
@@ -472,109 +472,109 @@ fn main() {
 
     let mut setup_rng = Rng::new(0xF14E_E384_0512_C0DE);
 
-    // Precompute Finney-384 input pools
-    let mut fe384_small = [finney384::FieldElement::ONE; POOL_LEN];
-    let mut fe384_qr = [finney384::FieldElement::ONE; POOL_LEN];
-    let mut fe384_qnr = [finney384::FieldElement::ONE; POOL_LEN];
+    // Precompute secp384k1 input pools
+    let mut fe384_small = [secp384k1::FieldElement::ONE; POOL_LEN];
+    let mut fe384_qr = [secp384k1::FieldElement::ONE; POOL_LEN];
+    let mut fe384_qnr = [secp384k1::FieldElement::ONE; POOL_LEN];
     let mut bytes384_valid = [[0u8; 48]; POOL_LEN];
     let mut bytes384_invalid = [[0xffu8; 48]; POOL_LEN];
-    let mut sc384_small = [finney384::Scalar::ONE; POOL_LEN];
-    let mut sc384_rand = [finney384::Scalar::ONE; POOL_LEN];
-    let mut sc384_pos_digits = [finney384::Scalar::ONE; POOL_LEN];
-    let mut sc384_neg_digits = [finney384::Scalar::ONE; POOL_LEN];
-    let mut sc384_vt_sparse = [finney384::Scalar::ONE; POOL_LEN];
+    let mut sc384_small = [secp384k1::Scalar::ONE; POOL_LEN];
+    let mut sc384_rand = [secp384k1::Scalar::ONE; POOL_LEN];
+    let mut sc384_pos_digits = [secp384k1::Scalar::ONE; POOL_LEN];
+    let mut sc384_neg_digits = [secp384k1::Scalar::ONE; POOL_LEN];
+    let mut sc384_vt_sparse = [secp384k1::Scalar::ONE; POOL_LEN];
 
     for i in 0..POOL_LEN {
-        fe384_small[i] = finney384::FieldElement::from_u64((i as u64) + 1);
-        sc384_small[i] = finney384::Scalar::from_u64((i as u64) + 1);
+        fe384_small[i] = secp384k1::FieldElement::from_u64((i as u64) + 1);
+        sc384_small[i] = secp384k1::Scalar::from_u64((i as u64) + 1);
 
         let mut raw = [0u8; 48];
         setup_rng.fill_bytes(&mut raw);
-        sc384_rand[i] = <finney384::Scalar as Reduce<finney384::FieldBytes>>::reduce(&raw.into());
+        sc384_rand[i] = <secp384k1::Scalar as Reduce<secp384k1::FieldBytes>>::reduce(&raw.into());
 
         raw[0] &= 0x7f;
         bytes384_valid[i] = raw;
         bytes384_invalid[i][47] = i as u8;
 
-        let x = finney384::FieldElement::from_bytes(&raw.into())
+        let x = secp384k1::FieldElement::from_bytes(&raw.into())
             .into_option()
-            .unwrap_or(finney384::GENERATOR_Y);
+            .unwrap_or(secp384k1::GENERATOR_Y);
         let sq = if bool::from(x.is_zero()) {
-            finney384::FieldElement::ONE
+            secp384k1::FieldElement::ONE
         } else {
             x.square()
         };
         fe384_qr[i] = sq;
-        fe384_qnr[i] = sq * finney384::FieldElement::MULTIPLICATIVE_GENERATOR;
+        fe384_qnr[i] = sq * secp384k1::FieldElement::MULTIPLICATIVE_GENERATOR;
 
         let mut pos = [0x11u8; 48];
         pos[0] = 0x01;
         pos[47] ^= (i as u8) & 0x07;
-        sc384_pos_digits[i] = finney384::Scalar::from_repr(pos.into()).unwrap();
+        sc384_pos_digits[i] = secp384k1::Scalar::from_repr(pos.into()).unwrap();
 
         let mut neg = [0x99u8; 48];
         neg[0] = 0x09;
         neg[47] ^= (i as u8) & 0x07;
-        sc384_neg_digits[i] = finney384::Scalar::from_repr(neg.into()).unwrap();
+        sc384_neg_digits[i] = secp384k1::Scalar::from_repr(neg.into()).unwrap();
 
         let mut sp = [0u8; 48];
         sp[25] = 0x40;
         sp[47] = (i as u8) | 1;
-        sc384_vt_sparse[i] = finney384::Scalar::from_repr(sp.into()).unwrap();
+        sc384_vt_sparse[i] = secp384k1::Scalar::from_repr(sp.into()).unwrap();
     }
-    let pt384 = finney384::mul_base_ct(&sc384_rand[0]);
+    let pt384 = secp384k1::mul_base_ct(&sc384_rand[0]);
 
-    // Precompute Finney-512 input pools
-    let mut fe512_small = [finney512::FieldElement::ONE; POOL_LEN];
-    let mut fe512_qr = [finney512::FieldElement::ONE; POOL_LEN];
-    let mut fe512_qnr = [finney512::FieldElement::ONE; POOL_LEN];
+    // Precompute secp512k1 input pools
+    let mut fe512_small = [secp512k1::FieldElement::ONE; POOL_LEN];
+    let mut fe512_qr = [secp512k1::FieldElement::ONE; POOL_LEN];
+    let mut fe512_qnr = [secp512k1::FieldElement::ONE; POOL_LEN];
     let mut bytes512_valid = [[0u8; 64]; POOL_LEN];
     let mut bytes512_invalid = [[0xffu8; 64]; POOL_LEN];
-    let mut sc512_small = [finney512::Scalar::ONE; POOL_LEN];
-    let mut sc512_rand = [finney512::Scalar::ONE; POOL_LEN];
-    let mut sc512_pos_digits = [finney512::Scalar::ONE; POOL_LEN];
-    let mut sc512_neg_digits = [finney512::Scalar::ONE; POOL_LEN];
-    let mut sc512_vt_sparse = [finney512::Scalar::ONE; POOL_LEN];
+    let mut sc512_small = [secp512k1::Scalar::ONE; POOL_LEN];
+    let mut sc512_rand = [secp512k1::Scalar::ONE; POOL_LEN];
+    let mut sc512_pos_digits = [secp512k1::Scalar::ONE; POOL_LEN];
+    let mut sc512_neg_digits = [secp512k1::Scalar::ONE; POOL_LEN];
+    let mut sc512_vt_sparse = [secp512k1::Scalar::ONE; POOL_LEN];
 
     for i in 0..POOL_LEN {
-        fe512_small[i] = finney512::FieldElement::from_u64((i as u64) + 1);
-        sc512_small[i] = finney512::Scalar::from_u64((i as u64) + 1);
+        fe512_small[i] = secp512k1::FieldElement::from_u64((i as u64) + 1);
+        sc512_small[i] = secp512k1::Scalar::from_u64((i as u64) + 1);
 
         let mut raw = [0u8; 64];
         setup_rng.fill_bytes(&mut raw);
-        sc512_rand[i] = <finney512::Scalar as Reduce<finney512::FieldBytes>>::reduce(&raw.into());
+        sc512_rand[i] = <secp512k1::Scalar as Reduce<secp512k1::FieldBytes>>::reduce(&raw.into());
 
         raw[0] &= 0x7f;
         bytes512_valid[i] = raw;
         bytes512_invalid[i][63] = i as u8;
 
-        let x = finney512::FieldElement::from_bytes(&raw.into())
+        let x = secp512k1::FieldElement::from_bytes(&raw.into())
             .into_option()
-            .unwrap_or(finney512::GENERATOR_Y);
+            .unwrap_or(secp512k1::GENERATOR_Y);
         let sq = if bool::from(x.is_zero()) {
-            finney512::FieldElement::ONE
+            secp512k1::FieldElement::ONE
         } else {
             x.square()
         };
         fe512_qr[i] = sq;
-        fe512_qnr[i] = sq * finney512::FieldElement::MULTIPLICATIVE_GENERATOR;
+        fe512_qnr[i] = sq * secp512k1::FieldElement::MULTIPLICATIVE_GENERATOR;
 
         let mut pos = [0x11u8; 64];
         pos[0] = 0x01;
         pos[63] ^= (i as u8) & 0x07;
-        sc512_pos_digits[i] = finney512::Scalar::from_repr(pos.into()).unwrap();
+        sc512_pos_digits[i] = secp512k1::Scalar::from_repr(pos.into()).unwrap();
 
         let mut neg = [0x99u8; 64];
         neg[0] = 0x09;
         neg[63] ^= (i as u8) & 0x07;
-        sc512_neg_digits[i] = finney512::Scalar::from_repr(neg.into()).unwrap();
+        sc512_neg_digits[i] = secp512k1::Scalar::from_repr(neg.into()).unwrap();
 
         let mut sp = [0u8; 64];
         sp[33] = 0x40;
         sp[63] = (i as u8) | 1;
-        sc512_vt_sparse[i] = finney512::Scalar::from_repr(sp.into()).unwrap();
+        sc512_vt_sparse[i] = secp512k1::Scalar::from_repr(sp.into()).unwrap();
     }
-    let pt512 = finney512::mul_base_ct(&sc512_rand[0]);
+    let pt512 = secp512k1::mul_base_ct(&sc512_rand[0]);
 
     // Precompute protocol-level constant-time pools (Schnorr parity/signing, ECDH, ElligatorSwift)
     let mut sk384_even_y = [[0u8; 48]; POOL_LEN];
@@ -584,11 +584,11 @@ fn main() {
     while even384_n < POOL_LEN || odd384_n < POOL_LEN {
         let mut raw = [0u8; 48];
         setup_rng.fill_bytes(&mut raw);
-        let sc = <finney384::Scalar as Reduce<finney384::FieldBytes>>::reduce(&raw.into());
+        let sc = <secp384k1::Scalar as Reduce<secp384k1::FieldBytes>>::reduce(&raw.into());
         if bool::from(sc.is_zero()) {
             continue;
         }
-        let pt = finney384::mul_base_ct(&sc).to_affine();
+        let pt = secp384k1::mul_base_ct(&sc).to_affine();
         let mut b = [0u8; 48];
         b.copy_from_slice(sc.to_repr().as_slice());
         if bool::from(pt.y_is_odd()) {
@@ -609,11 +609,11 @@ fn main() {
     while even512_n < POOL_LEN || odd512_n < POOL_LEN {
         let mut raw = [0u8; 64];
         setup_rng.fill_bytes(&mut raw);
-        let sc = <finney512::Scalar as Reduce<finney512::FieldBytes>>::reduce(&raw.into());
+        let sc = <secp512k1::Scalar as Reduce<secp512k1::FieldBytes>>::reduce(&raw.into());
         if bool::from(sc.is_zero()) {
             continue;
         }
-        let pt = finney512::mul_base_ct(&sc).to_affine();
+        let pt = secp512k1::mul_base_ct(&sc).to_affine();
         let mut b = [0u8; 64];
         b.copy_from_slice(sc.to_repr().as_slice());
         if bool::from(pt.y_is_odd()) {
@@ -627,51 +627,51 @@ fn main() {
         }
     }
 
-    let nz384_one = finney384::NonZeroScalar::new(finney384::Scalar::ONE).unwrap();
-    let nz512_one = finney512::NonZeroScalar::new(finney512::Scalar::ONE).unwrap();
+    let nz384_one = secp384k1::NonZeroScalar::new(secp384k1::Scalar::ONE).unwrap();
+    let nz512_one = secp512k1::NonZeroScalar::new(secp512k1::Scalar::ONE).unwrap();
     let mut nz384_small = [nz384_one; POOL_LEN];
     let mut nz384_rand = [nz384_one; POOL_LEN];
     let mut nz512_small = [nz512_one; POOL_LEN];
     let mut nz512_rand = [nz512_one; POOL_LEN];
-    let mut ell384_case0 = [finney384::ellswift::EllSwiftPubKey::from_bytes([0u8; 96]); POOL_LEN];
-    let mut ell384_case2 = [finney384::ellswift::EllSwiftPubKey::from_bytes([0u8; 96]); POOL_LEN];
-    let gx384 = finney384::GENERATOR_X;
+    let mut ell384_case0 = [secp384k1::ellswift::EllSwiftPubKey::from_bytes([0u8; 96]); POOL_LEN];
+    let mut ell384_case2 = [secp384k1::ellswift::EllSwiftPubKey::from_bytes([0u8; 96]); POOL_LEN];
+    let gx384 = secp384k1::GENERATOR_X;
     let mut c0_idx = 0usize;
     let mut c2_idx = 0usize;
     while c0_idx < POOL_LEN || c2_idx < POOL_LEN {
         let mut raw = [0u8; 48];
         setup_rng.fill_bytes(&mut raw);
-        let u = finney384::FieldElement::reduce_bytes(&raw);
+        let u = secp384k1::FieldElement::reduce_bytes(&raw);
         if c0_idx < POOL_LEN
-            && let Some(t) = finney384::ellswift::xswiftec_inv(&gx384, &u, 0)
+            && let Some(t) = secp384k1::ellswift::xswiftec_inv(&gx384, &u, 0)
         {
             let mut buf = [0u8; 96];
             buf[..48].copy_from_slice(u.to_bytes().as_slice());
             buf[48..].copy_from_slice(t.to_bytes().as_slice());
-            ell384_case0[c0_idx] = finney384::ellswift::EllSwiftPubKey::from_bytes(buf);
+            ell384_case0[c0_idx] = secp384k1::ellswift::EllSwiftPubKey::from_bytes(buf);
             c0_idx += 1;
         }
         if c2_idx < POOL_LEN
-            && let Some(t) = finney384::ellswift::xswiftec_inv(&gx384, &u, 2)
+            && let Some(t) = secp384k1::ellswift::xswiftec_inv(&gx384, &u, 2)
         {
             let mut buf = [0u8; 96];
             buf[..48].copy_from_slice(u.to_bytes().as_slice());
             buf[48..].copy_from_slice(t.to_bytes().as_slice());
-            ell384_case2[c2_idx] = finney384::ellswift::EllSwiftPubKey::from_bytes(buf);
+            ell384_case2[c2_idx] = secp384k1::ellswift::EllSwiftPubKey::from_bytes(buf);
             c2_idx += 1;
         }
     }
     for i in 0..POOL_LEN {
-        nz384_small[i] = finney384::NonZeroScalar::new(sc384_small[i]).unwrap();
-        nz384_rand[i] = finney384::NonZeroScalar::new(if bool::from(sc384_rand[i].is_zero()) {
-            finney384::Scalar::ONE
+        nz384_small[i] = secp384k1::NonZeroScalar::new(sc384_small[i]).unwrap();
+        nz384_rand[i] = secp384k1::NonZeroScalar::new(if bool::from(sc384_rand[i].is_zero()) {
+            secp384k1::Scalar::ONE
         } else {
             sc384_rand[i]
         })
         .unwrap();
-        nz512_small[i] = finney512::NonZeroScalar::new(sc512_small[i]).unwrap();
-        nz512_rand[i] = finney512::NonZeroScalar::new(if bool::from(sc512_rand[i].is_zero()) {
-            finney512::Scalar::ONE
+        nz512_small[i] = secp512k1::NonZeroScalar::new(sc512_small[i]).unwrap();
+        nz512_rand[i] = secp512k1::NonZeroScalar::new(if bool::from(sc512_rand[i].is_zero()) {
+            secp512k1::Scalar::ONE
         } else {
             sc512_rand[i]
         })
@@ -687,23 +687,23 @@ fn main() {
     // -------------------------------------------------------------------------
     let controls = [
         measure_dudect_pool(
-            "CONTROL_VARTIME finney384::double_mul_vartime",
+            "CONTROL_VARTIME secp384k1::double_mul_vartime",
             ec_trials,
             101,
             [&sc384_vt_sparse, &sc384_rand],
             |k, _| k,
             |k| {
-                black_box(finney384::double_mul_vartime(&k, black_box(&pt384), &k));
+                black_box(secp384k1::double_mul_vartime(&k, black_box(&pt384), &k));
             },
         ),
         measure_dudect_pool(
-            "CONTROL_VARTIME finney512::double_mul_vartime",
+            "CONTROL_VARTIME secp512k1::double_mul_vartime",
             ec_trials,
             102,
             [&sc512_vt_sparse, &sc512_rand],
             |k, _| k,
             |k| {
-                black_box(finney512::double_mul_vartime(&k, black_box(&pt512), &k));
+                black_box(secp512k1::double_mul_vartime(&k, black_box(&pt512), &k));
             },
         ),
     ];
@@ -732,9 +732,9 @@ fn main() {
     // 2. Constant-time target operations (zero class branching inside timed op)
     // -------------------------------------------------------------------------
     let mut ct_results = vec![
-        // --- Finney-384 ---
+        // --- secp384k1 ---
         run_dudect_pool(
-            "finney384::field::mul (x32 chain, small vs rand)",
+            "secp384k1::field::mul (x32 chain, small vs rand)",
             fast_trials,
             201,
             &fe384_small,
@@ -748,7 +748,7 @@ fn main() {
             },
         ),
         run_dudect_pool(
-            "finney384::field::mul (x32 chain, QR vs QNR)",
+            "secp384k1::field::mul (x32 chain, QR vs QNR)",
             fast_trials,
             202,
             &fe384_qr,
@@ -762,7 +762,7 @@ fn main() {
             },
         ),
         run_dudect_pool(
-            "finney384::field::invert (small vs rand)",
+            "secp384k1::field::invert (small vs rand)",
             med_trials,
             203,
             &fe384_small,
@@ -772,7 +772,7 @@ fn main() {
             },
         ),
         run_dudect_pool(
-            "finney384::field::sqrt (QR vs QNR)",
+            "secp384k1::field::sqrt (QR vs QNR)",
             med_trials,
             204,
             &fe384_qr,
@@ -782,7 +782,7 @@ fn main() {
             },
         ),
         run_dudect_pool(
-            "finney384::scalar::from_repr (x32 <n vs >=n)",
+            "secp384k1::scalar::from_repr (x32 <n vs >=n)",
             fast_trials,
             205,
             &bytes384_valid,
@@ -790,12 +790,12 @@ fn main() {
             |mut raw| {
                 for i in 0..32u8 {
                     raw[47] = raw[47].wrapping_add(i);
-                    black_box(finney384::Scalar::from_repr(black_box(raw.into())));
+                    black_box(secp384k1::Scalar::from_repr(black_box(raw.into())));
                 }
             },
         ),
         run_dudect_pool(
-            "finney384::scalar::invert (small vs rand)",
+            "secp384k1::scalar::invert (small vs rand)",
             med_trials,
             206,
             &sc384_small,
@@ -805,62 +805,62 @@ fn main() {
             },
         ),
         run_dudect_pool(
-            "finney384::split_scalar_glv (x16, small vs rand)",
+            "secp384k1::split_scalar_glv (x16, small vs rand)",
             fast_trials,
             207,
             &sc384_small,
             &sc384_rand,
             |k| {
                 for _ in 0..16 {
-                    black_box(finney384::split_scalar_glv(black_box(&k)));
+                    black_box(secp384k1::split_scalar_glv(black_box(&k)));
                 }
             },
         ),
         run_dudect_pool(
-            "finney384::split_scalar_glv (x16, pos vs neg)",
+            "secp384k1::split_scalar_glv (x16, pos vs neg)",
             fast_trials,
             208,
             &sc384_pos_digits,
             &sc384_neg_digits,
             |k| {
                 for _ in 0..16 {
-                    black_box(finney384::split_scalar_glv(black_box(&k)));
+                    black_box(secp384k1::split_scalar_glv(black_box(&k)));
                 }
             },
         ),
         run_dudect_pool(
-            "finney384::mul_base_ct (small vs rand)",
+            "secp384k1::mul_base_ct (small vs rand)",
             ec_trials,
             209,
             &sc384_small,
             &sc384_rand,
             |k| {
-                black_box(finney384::mul_base_ct(&k));
+                black_box(secp384k1::mul_base_ct(&k));
             },
         ),
         run_dudect_pool(
-            "finney384::mul_base_ct (pos vs neg digits)",
+            "secp384k1::mul_base_ct (pos vs neg digits)",
             ec_trials,
             210,
             &sc384_pos_digits,
             &sc384_neg_digits,
             |k| {
-                black_box(finney384::mul_base_ct(&k));
+                black_box(secp384k1::mul_base_ct(&k));
             },
         ),
         run_dudect_pool(
-            "finney384::mul_ct (small vs rand)",
+            "secp384k1::mul_ct (small vs rand)",
             ec_trials,
             211,
             &sc384_small,
             &sc384_rand,
             |k| {
-                black_box(finney384::mul_ct(black_box(&pt384), &k));
+                black_box(secp384k1::mul_ct(black_box(&pt384), &k));
             },
         ),
-        // --- Finney-512 ---
+        // --- secp512k1 ---
         run_dudect_pool(
-            "finney512::field::mul (x32 chain, small vs rand)",
+            "secp512k1::field::mul (x32 chain, small vs rand)",
             fast_trials,
             301,
             &fe512_small,
@@ -874,7 +874,7 @@ fn main() {
             },
         ),
         run_dudect_pool(
-            "finney512::field::mul (x32 chain, QR vs QNR)",
+            "secp512k1::field::mul (x32 chain, QR vs QNR)",
             fast_trials,
             302,
             &fe512_qr,
@@ -888,7 +888,7 @@ fn main() {
             },
         ),
         run_dudect_pool(
-            "finney512::field::invert (small vs rand)",
+            "secp512k1::field::invert (small vs rand)",
             med_trials,
             303,
             &fe512_small,
@@ -898,7 +898,7 @@ fn main() {
             },
         ),
         run_dudect_pool(
-            "finney512::field::sqrt (QR vs QNR)",
+            "secp512k1::field::sqrt (QR vs QNR)",
             med_trials,
             304,
             &fe512_qr,
@@ -908,7 +908,7 @@ fn main() {
             },
         ),
         run_dudect_pool(
-            "finney512::scalar::from_repr (x32 <n vs >=n)",
+            "secp512k1::scalar::from_repr (x32 <n vs >=n)",
             fast_trials,
             305,
             &bytes512_valid,
@@ -916,12 +916,12 @@ fn main() {
             |mut raw| {
                 for i in 0..32u8 {
                     raw[63] = raw[63].wrapping_add(i);
-                    black_box(finney512::Scalar::from_repr(black_box(raw.into())));
+                    black_box(secp512k1::Scalar::from_repr(black_box(raw.into())));
                 }
             },
         ),
         run_dudect_pool(
-            "finney512::scalar::invert (small vs rand)",
+            "secp512k1::scalar::invert (small vs rand)",
             med_trials,
             306,
             &sc512_small,
@@ -931,95 +931,95 @@ fn main() {
             },
         ),
         run_dudect_pool(
-            "finney512::split_scalar_glv (x16, small vs rand)",
+            "secp512k1::split_scalar_glv (x16, small vs rand)",
             fast_trials,
             307,
             &sc512_small,
             &sc512_rand,
             |k| {
                 for _ in 0..16 {
-                    black_box(finney512::split_scalar_glv(black_box(&k)));
+                    black_box(secp512k1::split_scalar_glv(black_box(&k)));
                 }
             },
         ),
         run_dudect_pool(
-            "finney512::split_scalar_glv (x16, pos vs neg)",
+            "secp512k1::split_scalar_glv (x16, pos vs neg)",
             fast_trials,
             308,
             &sc512_pos_digits,
             &sc512_neg_digits,
             |k| {
                 for _ in 0..16 {
-                    black_box(finney512::split_scalar_glv(black_box(&k)));
+                    black_box(secp512k1::split_scalar_glv(black_box(&k)));
                 }
             },
         ),
         run_dudect_pool(
-            "finney512::mul_base_ct (small vs rand)",
+            "secp512k1::mul_base_ct (small vs rand)",
             ec_trials,
             309,
             &sc512_small,
             &sc512_rand,
             |k| {
-                black_box(finney512::mul_base_ct(&k));
+                black_box(secp512k1::mul_base_ct(&k));
             },
         ),
         run_dudect_pool(
-            "finney512::mul_base_ct (pos vs neg digits)",
+            "secp512k1::mul_base_ct (pos vs neg digits)",
             ec_trials,
             310,
             &sc512_pos_digits,
             &sc512_neg_digits,
             |k| {
-                black_box(finney512::mul_base_ct(&k));
+                black_box(secp512k1::mul_base_ct(&k));
             },
         ),
         run_dudect_pool(
-            "finney512::mul_ct (small vs rand)",
+            "secp512k1::mul_ct (small vs rand)",
             ec_trials,
             311,
             &sc512_small,
             &sc512_rand,
             |k| {
-                black_box(finney512::mul_ct(black_box(&pt512), &k));
+                black_box(secp512k1::mul_ct(black_box(&pt512), &k));
             },
         ),
         // Protocol constant-time checks (Schnorr keygen/sign, ECDH, ElligatorSwift decode)
         run_dudect_pool(
-            "finney384::schnorr::keygen (even vs odd y)",
+            "secp384k1::schnorr::keygen (even vs odd y)",
             ec_trials,
             401,
             &sk384_even_y,
             &sk384_odd_y,
             |skb| {
-                let _ = black_box(finney384::schnorr::SigningKey::from_bytes(&skb));
+                let _ = black_box(secp384k1::schnorr::SigningKey::from_bytes(&skb));
             },
         ),
         run_dudect_pool(
-            "finney384::schnorr::sign (small vs rand sk)",
+            "secp384k1::schnorr::sign (small vs rand sk)",
             ec_trials,
             402,
             &nz384_small,
             &nz384_rand,
             |nz| {
-                let sk = finney384::schnorr::SigningKey::from(nz);
+                let sk = secp384k1::schnorr::SigningKey::from(nz);
                 let _ = black_box(
                     sk.sign_with_aux(black_box(b"dudect schnorr msg"), black_box(&aux384_fixed)),
                 );
             },
         ),
         run_dudect_pool(
-            "finney384::ecdh::diffie_hellman (small vs rand)",
+            "secp384k1::ecdh::diffie_hellman (small vs rand)",
             ec_trials,
             403,
             &nz384_small,
             &nz384_rand,
             |nz| {
-                black_box(finney384::ecdh::diffie_hellman(&nz, black_box(&pt384_aff)));
+                black_box(secp384k1::ecdh::diffie_hellman(&nz, black_box(&pt384_aff)));
             },
         ),
         run_dudect_pool(
-            "finney384::ellswift::decode (case0 vs case2)",
+            "secp384k1::ellswift::decode (case0 vs case2)",
             ec_trials,
             404,
             &ell384_case0,
@@ -1029,36 +1029,36 @@ fn main() {
             },
         ),
         run_dudect_pool(
-            "finney512::schnorr::keygen (even vs odd y)",
+            "secp512k1::schnorr::keygen (even vs odd y)",
             ec_trials,
             405,
             &sk512_even_y,
             &sk512_odd_y,
             |skb| {
-                let _ = black_box(finney512::schnorr::SigningKey::from_bytes(&skb));
+                let _ = black_box(secp512k1::schnorr::SigningKey::from_bytes(&skb));
             },
         ),
         run_dudect_pool(
-            "finney512::schnorr::sign (small vs rand sk)",
+            "secp512k1::schnorr::sign (small vs rand sk)",
             ec_trials,
             406,
             &nz512_small,
             &nz512_rand,
             |nz| {
-                let sk = finney512::schnorr::SigningKey::from(nz);
+                let sk = secp512k1::schnorr::SigningKey::from(nz);
                 let _ = black_box(
                     sk.sign_with_aux(black_box(b"dudect schnorr msg"), black_box(&aux512_fixed)),
                 );
             },
         ),
         run_dudect_pool(
-            "finney512::ecdh::diffie_hellman (small vs rand)",
+            "secp512k1::ecdh::diffie_hellman (small vs rand)",
             ec_trials,
             407,
             &nz512_small,
             &nz512_rand,
             |nz| {
-                black_box(finney512::ecdh::diffie_hellman(&nz, black_box(&pt512_aff)));
+                black_box(secp512k1::ecdh::diffie_hellman(&nz, black_box(&pt512_aff)));
             },
         ),
     ];

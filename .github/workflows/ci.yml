@@ -76,38 +76,46 @@ jobs:
       - name: Clippy (library with each protocol feature on its own)
         run: |
           cargo clippy --locked --no-default-features --lib -- -D warnings
-          for feature in schnorr ecdh ellswift musig2 alloc; do
+          for feature in schnorr ecdh ellswift musig2 alloc finney; do
             cargo clippy --locked --no-default-features --features "$feature" --lib -- -D warnings
           done
-      - name: Clippy (default backend)
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Clippy (bigint backend)
+      - name: Clippy (default backend, default + finney features)
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --features finney --all-targets -- -D warnings
+      - name: Clippy (bigint backend, default + finney features)
         env:
           RUSTFLAGS: --cfg finneycurves_backend="bigint"
-        run: cargo clippy --locked --all-targets -- -D warnings
-      - name: Clippy (fiat backend)
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --features finney --all-targets -- -D warnings
+      - name: Clippy (fiat backend, default + finney features)
         env:
           RUSTFLAGS: --cfg finneycurves_backend="fiat"
-        run: cargo clippy --locked --all-targets -- -D warnings
+        run: |
+          cargo clippy --locked --all-targets -- -D warnings
+          cargo clippy --locked --features finney --all-targets -- -D warnings
       - name: Clippy (cargo-fuzz targets and constant-time harness)
         run: |
           cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
           cargo clippy --locked --manifest-path ctgrind/Cargo.toml --all-targets -- -D warnings
-      - name: Check rustdoc
+      - name: Check rustdoc (default and --features finney)
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --locked --no-deps
+        run: |
+          cargo doc --locked --no-deps
+          cargo doc --locked --features finney --no-deps
       - name: Bare-metal 64-bit no_std (aarch64-unknown-none) on every backend
         run: |
-          cargo check --locked --target aarch64-unknown-none
-          RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo check --locked --target aarch64-unknown-none
-          RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo check --locked --target aarch64-unknown-none
+          cargo check --locked --features finney --target aarch64-unknown-none
+          RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo check --locked --features finney --target aarch64-unknown-none
+          RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo check --locked --features finney --target aarch64-unknown-none
       - name: 32-bit ARM Cortex-M & WebAssembly (default = bigint, and explicit solinas)
         run: |
-          cargo check --locked --target thumbv7em-none-eabihf
-          cargo check --locked --target wasm32-unknown-unknown
-          RUSTFLAGS='--cfg finneycurves_backend="solinas"' cargo check --locked --target thumbv7em-none-eabihf
-          RUSTFLAGS='--cfg finneycurves_backend="solinas"' cargo check --locked --target wasm32-unknown-unknown
+          cargo check --locked --features finney --target thumbv7em-none-eabihf
+          cargo check --locked --features finney --target wasm32-unknown-unknown
+          RUSTFLAGS='--cfg finneycurves_backend="solinas"' cargo check --locked --features finney --target thumbv7em-none-eabihf
+          RUSTFLAGS='--cfg finneycurves_backend="solinas"' cargo check --locked --features finney --target wasm32-unknown-unknown
 
   wasm-tests:
     name: 32-bit Wasm tests and vectors (${{ matrix.backend }})
@@ -131,7 +139,9 @@ jobs:
         run: |
           export CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD/vectors"
           cargo test --locked --release --target wasm32-wasip1 --lib --test suite -- --test-threads=1
+          cargo test --locked --release --features finney --target wasm32-wasip1 --lib --test suite -- --test-threads=1
           cargo run --locked --release --target wasm32-wasip1 --example gen_vectors -- --check
+          cargo run --locked --release --features finney --target wasm32-wasip1 --example gen_vectors -- --check
 
   test:
     name: Test (${{ matrix.os }}, ${{ matrix.backend }})
@@ -156,16 +166,23 @@ jobs:
       # runs below compile out. A test or a library path that only works because an overflow
       # wraps silently fails here.
       - name: Run test suite with overflow checks and debug assertions (dev profile)
-        run: cargo nextest run --locked
+        run: |
+          cargo nextest run --locked
+          cargo nextest run --locked --features finney
       - name: Run test suite & vector reproducibility check
         run: |
           cargo nextest run --locked --release
+          cargo nextest run --locked --release --features finney
           cargo test --locked --doc --release
+          cargo test --locked --doc --release --features finney
           cargo run --locked --release --example gen_vectors -- --check
+          cargo run --locked --release --features finney --example gen_vectors -- --check
       # The curve arithmetic is usable without any protocol module; its tests must build and
       # pass in that configuration too.
       - name: Run core test suite without the protocol features
-        run: cargo nextest run --locked --release --no-default-features
+        run: |
+          cargo nextest run --locked --release --no-default-features
+          cargo nextest run --locked --release --no-default-features --features finney
       # Timing measurement on a shared runner is noisy: a check fails only if it exceeds the
       # threshold in all three measurements (the second and third use fresh inputs and two and
       # four times the samples). The deterministic gate is the `constant-time` job below.
@@ -237,7 +254,7 @@ jobs:
           if-no-files-found: ignore
 
   fiat-and-go-crosscheck:
-    name: Fiat-Crypto Synthesis & Go Cross-Check
+    name: Fiat-Crypto Synthesis, C & Go Cross-Checks
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v7
@@ -246,7 +263,9 @@ jobs:
           go-version: "1.24"
       - name: Verify committed src/fiat/*.rs against fresh fiat-crypto v0.1.6 synthesis
         run: ./scripts/regen-fiat.sh --check
-      - name: Verify all 428 core & protocol v1 test vectors against roasbeef/finneycurves (Go)
+      - name: Verify secp384k1 & secp512k1 v1 test vectors against callebtc/secp384k1 & libsecp512k1 (C)
+        run: ./scripts/crosscheck-c.sh
+      - name: Verify Finney-384 & Finney-512 v1 test vectors against roasbeef/finneycurves (Go)
         run: ./scripts/crosscheck-go.sh
       - name: Verify MuSig2 intermediate values with the pinned BIP-327 reference
         run: |

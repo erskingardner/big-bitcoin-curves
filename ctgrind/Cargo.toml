@@ -12,7 +12,7 @@ description = "Valgrind memcheck constant-time check for finneycurves (run via s
 [workspace]
 
 [dependencies]
-finneycurves = { path = ".." }
+finneycurves = { path = "..", features = ["finney"] }
 
 [profile.release]
 # Function names and line numbers in Valgrind's reports.

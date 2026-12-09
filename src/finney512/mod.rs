@@ -1,4 +1,7 @@
-//! Finney-512 (`secp512k1` candidate): `y^2 = x^3 + 7` over `p = 2^512 - 314,258,493`.
+//! Finney-512 (`roasbeef/finneycurves`): `y^2 = x^3 + 7` over `p = 2^512 - 314,258,493`.
+//!
+//! Enabled via the opt-in `finney` Cargo feature (`--features finney`). See
+//! `docs/SAFECURVES_AND_ECOSYSTEM.md` for how Finney-512 compares with [`crate::secp512k1`].
 //!
 //! # Point Validation Warning
 //!
@@ -48,12 +51,9 @@ pub const GENERATOR_Y: FieldElement = FieldElement::from_hex_vartime(
     "53bc462c8af1c5d62098452ac975a06c798d8c3dd42a932a2d374c5aad56c4b98fa5d711260d7e512638b64251cf3b6fca419413c12543cbdcc79b77896b4de2",
 );
 
-/// Finney-512 (`secp512k1` candidate) curve marker type.
+/// Finney-512 (`roasbeef/finneycurves`) curve marker type.
 #[derive(Copy, Clone, Debug, Default, Eq, PartialEq, PartialOrd, Ord)]
 pub struct Finney512;
-
-/// Systematic curve alias.
-pub type Secp512k1 = Finney512;
 
 impl elliptic_curve::Curve for Finney512 {
     /// 64-byte serialized field elements and scalars.

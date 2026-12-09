@@ -1,6 +1,7 @@
 //! BIP-324 ElligatorSwift (`XSwiftEC` / `XSwiftECInv`) uniform curve-point encoding and
-//! x-only v2 transport ECDH instantiated for [`crate::finney384::ellswift`] (`96`-byte pubkeys,
-//! `SHA-384`) and [`crate::finney512::ellswift`] (`128`-byte pubkeys, `SHA-512`).
+//! x-only v2 transport ECDH instantiated for [`crate::secp384k1::ellswift`] (`96`-byte pubkeys,
+//! `SHA-384`) and [`crate::secp512k1::ellswift`] (`128`-byte pubkeys, `SHA-512`), plus
+//! `finney384` / `finney512` under `--features finney`.
 //!
 //! # Mathematical Preconditions (Both Curves Satisfy Identically to `secp256k1`)
 //!

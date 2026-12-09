@@ -1,9 +1,9 @@
-//! Cross-implementation test-vector verification (`vectors/finney384_v1.json` and
-//! `vectors/finney512_v1.json`, schema `finneycurves-vectors-v1`).
+//! Cross-implementation test-vector verification (`vectors/secp384k1*_v1.json`,
+//! `vectors/secp512k1*_v1.json`, and under `--features finney` `vectors/finney*_v1.json`).
 //!
 //! Parses the committed language-neutral JSON vector files (shared with
-//! `scripts/crosscheck-go.sh`) and verifies every record against the active
-//! `finneycurves` backend (`bigint` or `fiat`).
+//! `scripts/crosscheck-c.sh` and `scripts/crosscheck-go.sh`) and verifies every record
+//! against the active `finneycurves` backend (`solinas`, `bigint`, or `fiat`).
 
 use elliptic_curve::{
     ff::{Field, PrimeField},
@@ -11,7 +11,9 @@ use elliptic_curve::{
     point::AffineCoordinates,
     scalar::IsHigh,
 };
+#[cfg(feature = "finney")]
 use finneycurves::{finney384, finney512};
+use finneycurves::{secp384k1, secp512k1};
 
 fn decode_hex_exact<const N: usize>(s: &str) -> [u8; N] {
     assert_eq!(
@@ -419,13 +421,22 @@ fn get_str_array<'a>(line: &'a str, key: &str) -> Vec<&'a str> {
 
 #[test]
 fn verify_committed_cross_impl_vectors_v1() {
-    let json384 = include_str!("../../vectors/finney384_v1.json");
-    let json512 = include_str!("../../vectors/finney512_v1.json");
+    let s384 = include_str!("../../vectors/secp384k1_v1.json");
+    let s512 = include_str!("../../vectors/secp512k1_v1.json");
+    let ns384 = verify_curve_vectors!(s384, secp384k1, 48, 49);
+    let ns512 = verify_curve_vectors!(s512, secp512k1, 64, 65);
+    assert_eq!(ns384, 161);
+    assert_eq!(ns512, 161);
 
-    let n384 = verify_curve_vectors!(json384, finney384, 48, 49);
-    let n512 = verify_curve_vectors!(json512, finney512, 64, 65);
-    assert_eq!(n384, 179);
-    assert_eq!(n512, 161);
+    #[cfg(feature = "finney")]
+    {
+        let json384 = include_str!("../../vectors/finney384_v1.json");
+        let json512 = include_str!("../../vectors/finney512_v1.json");
+        let n384 = verify_curve_vectors!(json384, finney384, 48, 49);
+        let n512 = verify_curve_vectors!(json512, finney512, 64, 65);
+        assert_eq!(n384, 179);
+        assert_eq!(n512, 161);
+    }
 }
 
 #[cfg(all(
@@ -617,6 +628,29 @@ macro_rules! verify_protocol_vectors {
                 .map(decode_hex_exact::<$len>)
                 .collect();
             let sess = $m::musig2::Session::new(keyagg, &aggnonce, &msg);
+            if rec.contains("\"pubnonces\": [") {
+                let signer_pks: Vec<[u8; $comp_len]> = get_str_array(rec, "signer_pks")
+                    .into_iter()
+                    .map(decode_hex_exact::<$comp_len>)
+                    .collect();
+                let pubnonces: Vec<$m::musig2::PubNonce> = get_str_array(rec, "pubnonces")
+                    .into_iter()
+                    .map(|h| {
+                        $m::musig2::PubNonce::from_bytes(&decode_hex_exact::<$pn_len>(h)).unwrap()
+                    })
+                    .collect();
+                assert_eq!(
+                    $m::musig2::nonce_agg(&pubnonces).unwrap().to_bytes(),
+                    aggnonce.to_bytes(),
+                    "musig2_nonce_agg/{lbl}"
+                );
+                for ((ps, pn), spk) in psigs.iter().zip(&pubnonces).zip(&signer_pks) {
+                    assert!(
+                        sess.partial_sig_verify(ps, pn, spk, &pks),
+                        "musig2_partial_verify/{lbl}"
+                    );
+                }
+            }
             let agg_sig = sess.partial_sig_agg(&psigs).unwrap();
             assert_eq!(
                 encode_hex(&agg_sig.to_bytes()),
@@ -639,11 +673,20 @@ macro_rules! verify_protocol_vectors {
 ))]
 #[test]
 fn verify_committed_protocol_vectors_v1() {
-    let p384 = include_str!("../../vectors/finney384_protocols_v1.json");
-    let p512 = include_str!("../../vectors/finney512_protocols_v1.json");
+    let sp384 = include_str!("../../vectors/secp384k1_protocols_v1.json");
+    let sp512 = include_str!("../../vectors/secp512k1_protocols_v1.json");
+    let ns384 = verify_protocol_vectors!(sp384, secp384k1, 48, 49, 96, 96, 98);
+    let ns512 = verify_protocol_vectors!(sp512, secp512k1, 64, 65, 128, 128, 130);
+    assert_eq!(ns384, 44);
+    assert_eq!(ns512, 44);
 
-    let n384 = verify_protocol_vectors!(p384, finney384, 48, 49, 96, 96, 98);
-    let n512 = verify_protocol_vectors!(p512, finney512, 64, 65, 128, 128, 130);
-    assert_eq!(n384, 44);
-    assert_eq!(n512, 44);
+    #[cfg(feature = "finney")]
+    {
+        let p384 = include_str!("../../vectors/finney384_protocols_v1.json");
+        let p512 = include_str!("../../vectors/finney512_protocols_v1.json");
+        let n384 = verify_protocol_vectors!(p384, finney384, 48, 49, 96, 96, 98);
+        let n512 = verify_protocol_vectors!(p512, finney512, 64, 65, 128, 128, 130);
+        assert_eq!(n384, 44);
+        assert_eq!(n512, 44);
+    }
 }

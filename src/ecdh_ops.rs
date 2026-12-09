@@ -1,5 +1,6 @@
 //! Constant-time Elliptic Curve Diffie-Hellman (ECDH) shared-secret derivation macro
-//! instantiated for [`crate::finney384::ecdh`] and [`crate::finney512::ecdh`].
+//! instantiated for [`crate::secp384k1::ecdh`] and [`crate::secp512k1::ecdh`] (plus
+//! `finney384` / `finney512` under `--features finney`).
 //!
 //! # Interoperability & Specification Status
 //!

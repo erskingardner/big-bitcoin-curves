@@ -1,13 +1,13 @@
-# Verification of the Finney parameters and arithmetic
+# Verification of parameters and arithmetic
 
-The six files in `certificates/` are PARI ECPP certificates created during the 8 December 2026 audit of `00e82e2`. For each curve they certify the field prime `p`, the subgroup order `n`, and the prime `m = (2(p + 1) − n) / 3` in the quadratic twist order. The replay reads the expected integers from the committed vectors. CI regenerates those vectors from the shipping Rust constants on every backend.
+The twelve files in `certificates/` are PARI ECPP certificates covering both default curves (`secp384k1`, `secp512k1`) and Finney curves (`Finney-384`, `Finney-512`). For each curve they certify the field prime `p`, the subgroup order `n`, and the prime `m = (2(p + 1) − n) / 3` in the quadratic twist order. The replay reads the expected integers from the committed vectors. CI regenerates those vectors from the shipping Rust constants on every backend.
 
 ## Replay
 
 Install PARI/GP, Python 3.10 or later, Git, and elan. Run these commands from the Rust checkout. The upstream commit pins both the Lean toolchain and the mathlib manifest. The cache download supplies dependencies for the two upstream parameter modules and the arithmetic proof.
 
 ```sh
-cargo run --locked --release --example gen_vectors -- --check
+cargo run --locked --release --features finney --example gen_vectors -- --check
 git clone https://github.com/roasbeef/finneycurves.git ../finney-proof-reference
 git -C ../finney-proof-reference checkout --detach 41a059df945280752bc9578a394bfcdfa5e3d534
 (
@@ -20,7 +20,7 @@ python3 verification/parameters.py --lean-checkout ../finney-proof-reference
 python3 -B verification/arithmetic.py ../finney-proof-reference
 ```
 
-With only PARI/GP and Python installed, `python3 verification/parameters.py` replays the certificates and independently checks the curve and twist counts, the base point's order, and the pairing of the GLV constants. It proves full multiplicative order for both declared scalar-field generators and the Finney-384 base-field generator. On Finney-512, the field element `5` passes the order checks for the known prime divisors of `p − 1`. Its full multiplicative order is unresolved because a 139-digit composite cofactor remains. The elliptic-curve base point `G` has certified prime order `n`.
+With only PARI/GP and Python installed, `python3 verification/parameters.py` replays all twelve certificates and independently checks the curve and twist counts, the base point's order, and the pairing of the GLV constants across all four curves. It proves full multiplicative order for both declared generators on `secp384k1`, both declared generators on Finney-384, and the Finney-512 scalar-field generator. On `secp512k1` (`10` in `F_p`, `5` in `F_n`) and Finney-512 (`5` in `F_p`), the declared generators pass the order checks for the known prime divisors of `p − 1` and `n − 1`, while large composite cofactors remain unresolved. Every elliptic-curve base point `G` has certified prime order `n`.
 
 The pinned checkout also contains the published candidate tables. Applying the adopted rule to those tables gives 13 qualifying rows at 384 bits and seven at 512 bits. For each width the first hit gives the Rust modulus. An independent exhaustive search would additionally establish that the published tables include every earlier candidate.
 
@@ -36,7 +36,7 @@ The radix-16 proof checks that recentering preserves the input value over any li
 
 ## Independent protocol replay
 
-The Python adapter checks the digest of the pinned BIP-327 reference before adapting its widths, curve constants, hashes and tags. It uses published test keys and fixture randomness. It compares all six MuSig2 transcripts, including aggregate keys, aggregate nonces, all 14 partial signatures, and final signatures. The Rust tests separately check rejected sessions. [BIP-327 reference](https://github.com/bitcoin/bips/blob/0eb2775bd8fffe05fabc61a6a263db0f9f503a1a/bip-0327/reference.py)
+The Python adapter checks the digest of the pinned BIP-327 reference before adapting its widths, curve constants, hashes and tags. It uses published test keys and fixture randomness. It compares all twelve MuSig2 transcripts across `secp384k1`, `secp512k1`, Finney-384 and Finney-512, including aggregate keys, public and aggregate nonces, all 28 partial signatures, and final signatures. The Rust tests separately check rejected sessions. [BIP-327 reference](https://github.com/bitcoin/bips/blob/0eb2775bd8fffe05fabc61a6a263db0f9f503a1a/bip-0327/reference.py)
 
 ```sh
 reference_file=$(mktemp)

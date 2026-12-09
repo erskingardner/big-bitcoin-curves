@@ -1,6 +1,7 @@
 //! Shared compile-time basepoint table generation, constant-time GLV multiplication,
 //! variable-time 4-stream GLV + wNAF + Strauss multi-scalar multiplication, and
-//! SEC1 / BIP-340 x-only point encoding macros instantiated for `finney384` and `finney512`.
+//! SEC1 / BIP-340 x-only point encoding macros instantiated for `secp384k1`, `secp512k1`,
+//! and (with `--features finney`) `finney384` and `finney512`.
 //!
 //! GLV decomposition and interleaved multi-scalar structure adapted from RustCrypto's
 //! `k256` crate (`Apache-2.0 OR MIT`), extended to 384-bit and 512-bit curves with
@@ -297,8 +298,8 @@ macro_rules! impl_curve_ops {
                 (x, y, abs_digit.ct_eq(&0))
             }
 
-            /// `3 * b = 21`, the curve constant of the complete `a = 0` formulas.
-            const B3: FieldElement = FieldElement::from_u64(21);
+            /// `3 * b`, the curve constant of the complete `a = 0` formulas.
+            const B3: FieldElement = EQUATION_B.double().add(&EQUATION_B);
 
             /// Homogeneous projective point `(X : Y : Z)` (affine `(X/Z, Y/Z)`, identity
             /// `(0 : 1 : 0)`) used by the constant-time fixed-base multiplication.
@@ -1361,7 +1362,7 @@ macro_rules! impl_curve_ops {
             /// followed by canonical big-endian `x < p`).
             ///
             /// **Mandatory Point Validation:** Rejects invalid prefix tags, non-canonical
-            /// `x >= p`, and off-curve `x` values where `x^3 + 7` is non-square in `F_p`
+            /// `x >= p`, and off-curve `x` values where `x^3 + b` is non-square in `F_p`
             /// (preventing invalid-curve / twist subgroup attacks).
             #[must_use]
             pub fn decode_compressed(bytes: &[u8; $compressed_len]) -> CtOption<AffinePoint> {
@@ -1379,7 +1380,7 @@ macro_rules! impl_curve_ops {
                 CtOption::new(pt, tag_ok & decompressed.is_some())
             }
 
-            /// Lift a canonical `x` to the curve point `(x, y)` on `y^2 = x^3 + 7` whose `y`
+            /// Lift a canonical `x` to the curve point `(x, y)` on `y^2 = x^3 + b` whose `y`
             /// has the requested parity, in constant time.
             ///
             /// Uses the inherent [`FieldElement::sqrt`] (fixed addition chain) on every
@@ -1409,10 +1410,10 @@ macro_rules! impl_curve_ops {
             }
 
             /// Decode a BIP-340 x-only point (canonical big-endian `x < p`), lifting to the
-            /// unique curve point `(x, y)` on `y^2 = x^3 + 7` with **even** `y`.
+            /// unique curve point `(x, y)` on `y^2 = x^3 + b` with **even** `y`.
             ///
             /// **Mandatory Point Validation:** Rejects non-canonical `x >= p` and any `x`
-            /// for which `x^3 + 7` has no square root in `F_p`.
+            /// for which `x^3 + b` has no square root in `F_p`.
             #[must_use]
             pub fn decode_xonly(bytes: &[u8; $field_len]) -> CtOption<AffinePoint> {
                 let x_fb: FieldBytes = (*bytes).into();

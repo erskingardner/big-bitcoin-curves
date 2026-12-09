@@ -5,7 +5,7 @@ What the crate claims about secret-dependent execution, which checks back the cl
 ## Summary
 
 - **The claim.** Code that handles secret keys, nonces and shared secrets executes no branch and makes no memory access whose direction or address depends on those secrets. The exceptions are the *declassification points* listed in [§3](#3-declassification-points): places where a value that is public by design (a validity flag, a public key, a public nonce) is branched on although it was computed from a secret.
-- **Deterministic check: Valgrind memcheck.** [`scripts/ctgrind.sh`](../scripts/ctgrind.sh) runs the compiled library with its secret inputs marked *undefined*; memcheck then reports every conditional jump and every memory access that depends on them. This is the technique of libsecp256k1's `ctime_tests`. Result: **194 checks per backend, no report, on each of the three backends, for both `aarch64` and `x86_64` builds**, with all three positive controls reported. CI runs it for every backend on every change. ([§2](#2-the-valgrind-check))
+- **Deterministic check: Valgrind memcheck.** [`scripts/ctgrind.sh`](../scripts/ctgrind.sh) runs the compiled library with its secret inputs marked *undefined*; memcheck then reports every conditional jump and every memory access that depends on them. This is the technique of libsecp256k1's `ctime_tests`. Result: **388 checks per backend (`97 × 4` across `secp384k1`, `secp512k1`, `finney384`, and `finney512`), no report, on each of the three backends**, with all five positive controls reported. CI runs it for every backend on every change. ([§2](#2-the-valgrind-check))
 - **Statistical timing check.** The strict harness compares two input classes with Welch's t-test, including effects from operand-dependent instruction timing. On Apple M4 Max with DIT enabled, all 37 operations on each backend passed and both positive controls were detected. CI runs it on macOS and Linux: as a gate on macOS, and as a report on Linux, where the result depends on the runner's CPU model ([§4](#where-the-measurement-gates-ci)). [Harness](../examples/ct_dudect.rs)
 - **Hardware caveat (Apple Silicon).** With `PSTATE.DIT` left at the operating-system default of `0`, the same binaries show a large, reproducible timing difference between small and random scalars in `split_scalar_glv` on the `solinas` and `bigint` backends. Memcheck finds no secret-dependent branch there, and the difference disappears when `PSTATE.DIT = 1` is set, with no change to the code. Callers that handle secrets on CPUs with `FEAT_DIT` should enable it; a `#![forbid(unsafe_code)]` library cannot. ([§4](#4-timing-measurements-dudect))
 - **Hardware caveat (AMD Zen 3 and Zen 4).** On GitHub's Linux runners with these CPUs, the `fiat` backend's field inversion takes measurably different time for small and for random operands (about 0.2% at most). On the Zen 5 and Intel runners the same inversion measures clean, and memcheck finds no secret-dependent branch in it. Single checks on all three backends cross the threshold on AMD runners as well, in some processes and not in others. The mechanism is not identified, and this project knows of no switch that removes it. ([§4](#x86-64-runners))
@@ -52,7 +52,7 @@ Exit status: `0` every check clean and every control reported; `1` a leak or a s
 
 ### What is checked
 
-97 checks per curve, 194 per run. "Scalars" below means each of nine values: two random ones, `0`, `1`, `n - 1`, a small one, one whose signed radix-16 digits are all positive, one whose digits are all negative, and `lambda`.
+97 checks per curve, 388 per run across `secp384k1`, `secp512k1`, `finney384`, and `finney512` (the historical table below records the initial two-curve 194-check run; CI gates all 388 checks and 5 positive controls on every change). "Scalars" below means each of nine values: two random ones, `0`, `1`, `n - 1`, a small one, one whose signed radix-16 digits are all positive, one whose digits are all negative, and `lambda`.
 
 | Area | Operations (secret operands) | Checks per curve |
 |---|---|---:|
@@ -307,7 +307,7 @@ What the Linux report gives up: a timing difference that exists only in the x86-
 
 ## 6. Function Inventory
 
-The same holds for `finneycurves::finney384::*` and `finneycurves::finney512::*`. "Valgrind" and "dudect" say which of the two checks exercises the function directly.
+The same holds for `finneycurves::secp384k1::*`, `finneycurves::secp512k1::*`, and (with `--features finney`) `finneycurves::finney384::*` and `finneycurves::finney512::*`. "Valgrind" and "dudect" say which of the two checks exercises the function directly.
 
 | Function | Timing class | Checked by |
 |---|---|---|

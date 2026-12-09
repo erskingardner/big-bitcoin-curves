@@ -1,7 +1,7 @@
-//! BIP-327 MuSig2 two-nonce multi-signatures instantiated for [`crate::finney384::musig2`]
+//! BIP-327 MuSig2 two-nonce multi-signatures instantiated for [`crate::secp384k1::musig2`]
 //! (`SHA-384`, 48B scalars, 49B compressed keys, 98B nonces, 96B final Schnorr signatures) and
-//! [`crate::finney512::musig2`] (`SHA-512`, 64B scalars, 65B compressed keys, 130B nonces, 128B
-//! final Schnorr signatures).
+//! [`crate::secp512k1::musig2`] (`SHA-512`, 64B scalars, 65B compressed keys, 130B nonces, 128B
+//! final Schnorr signatures), plus `finney384` / `finney512` under `--features finney`.
 //!
 //! # Interoperability & Specification Status
 //!

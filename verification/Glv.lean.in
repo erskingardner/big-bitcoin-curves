@@ -4,7 +4,7 @@ public import Mathlib.Tactic.Linarith
 public import Mathlib.Tactic.Ring
 
 public section
-namespace Finney$WIDTH
+namespace $NS
 
 def roundHigh (x : ℤ) : ℤ :=
   let hi := x / $WORD
@@ -129,4 +129,4 @@ theorem half_width_tail (m : ℕ) (hm : m < $BOUND) : m / 16 ^ $DIGITS = 0 := by
   change m / $BOUND = 0
   omega
 
-end Finney$WIDTH
+end $NS

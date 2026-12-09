@@ -10,7 +10,7 @@
 use arbitrary::Arbitrary;
 use finneycurves::{
     elliptic_curve::{ff::PrimeField, ops::Reduce},
-    finney384, finney512,
+    secp384k1, secp512k1,
 };
 use libfuzzer_sys::fuzz_target;
 use num_bigint::{BigInt, BigUint};
@@ -90,11 +90,11 @@ macro_rules! check_field {
 }
 
 fuzz_target!(|inp: DiffInput| {
-    // 1. Finney-384 differential field, GLV split, and scalar multiplication agreement
+    // 1. secp384k1 differential field, GLV split, and scalar multiplication agreement
     {
-        let p = parse_hex(finney384::MODULUS_HEX);
-        let n = parse_hex(finney384::ORDER_HEX);
-        let lam = BigUint::from_bytes_be(finney384::LAMBDA.to_repr().as_slice());
+        let p = parse_hex(secp384k1::MODULUS_HEX);
+        let n = parse_hex(secp384k1::ORDER_HEX);
+        let lam = BigUint::from_bytes_be(secp384k1::LAMBDA.to_repr().as_slice());
 
         let a_big = BigUint::from_bytes_be(&inp.a384) % &p;
         let b_big = BigUint::from_bytes_be(&inp.b384) % &p;
@@ -105,13 +105,13 @@ fuzz_target!(|inp: DiffInput| {
         a_bytes[48 - ab.len()..].copy_from_slice(&ab);
         b_bytes[48 - bb.len()..].copy_from_slice(&bb);
 
-        let fe_a = finney384::FieldElement::from_bytes(&a_bytes.into()).unwrap();
-        let fe_b = finney384::FieldElement::from_bytes(&b_bytes.into()).unwrap();
-        check_field!(finney384, &p, &inp.a384, &a_big, &b_big, fe_a, fe_b);
+        let fe_a = secp384k1::FieldElement::from_bytes(&a_bytes.into()).unwrap();
+        let fe_b = secp384k1::FieldElement::from_bytes(&b_bytes.into()).unwrap();
+        check_field!(secp384k1, &p, &inp.a384, &a_big, &b_big, fe_a, fe_b);
 
-        let ka = <finney384::Scalar as Reduce<finney384::FieldBytes>>::reduce(&inp.a384.into());
-        let kb = <finney384::Scalar as Reduce<finney384::FieldBytes>>::reduce(&inp.b384.into());
-        let split = finney384::split_scalar_glv(&ka);
+        let ka = <secp384k1::Scalar as Reduce<secp384k1::FieldBytes>>::reduce(&inp.a384.into());
+        let kb = <secp384k1::Scalar as Reduce<secp384k1::FieldBytes>>::reduce(&inp.b384.into());
+        let split = secp384k1::split_scalar_glv(&ka);
         let k1 = BigUint::from_bytes_be(&<[u8; 48]>::from(split.k1.to_be_bytes()));
         let k2 = BigUint::from_bytes_be(&<[u8; 48]>::from(split.k2.to_be_bytes()));
         assert!(k1 < (BigUint::from(1u32) << 192));
@@ -133,22 +133,22 @@ fuzz_target!(|inp: DiffInput| {
             BigUint::from_bytes_be(ka.to_repr().as_slice())
         );
 
-        let p_pt = finney384::mul_base_ct(&ka);
+        let p_pt = secp384k1::mul_base_ct(&ka);
         assert_eq!(
-            finney384::mul_ct(&finney384::ProjectivePoint::GENERATOR, &ka),
+            secp384k1::mul_ct(&secp384k1::ProjectivePoint::GENERATOR, &ka),
             p_pt
         );
         assert_eq!(
-            finney384::double_mul_vartime(&kb, &p_pt, &ka),
-            finney384::mul_ct(&p_pt, &kb) + p_pt
+            secp384k1::double_mul_vartime(&kb, &p_pt, &ka),
+            secp384k1::mul_ct(&p_pt, &kb) + p_pt
         );
     }
 
-    // 2. Finney-512 differential field, GLV split, and scalar multiplication agreement
+    // 2. secp512k1 differential field, GLV split, and scalar multiplication agreement
     {
-        let p = parse_hex(finney512::MODULUS_HEX);
-        let n = parse_hex(finney512::ORDER_HEX);
-        let lam = BigUint::from_bytes_be(finney512::LAMBDA.to_repr().as_slice());
+        let p = parse_hex(secp512k1::MODULUS_HEX);
+        let n = parse_hex(secp512k1::ORDER_HEX);
+        let lam = BigUint::from_bytes_be(secp512k1::LAMBDA.to_repr().as_slice());
 
         let a_big = BigUint::from_bytes_be(&inp.a512) % &p;
         let b_big = BigUint::from_bytes_be(&inp.b512) % &p;
@@ -159,13 +159,13 @@ fuzz_target!(|inp: DiffInput| {
         a_bytes[64 - ab.len()..].copy_from_slice(&ab);
         b_bytes[64 - bb.len()..].copy_from_slice(&bb);
 
-        let fe_a = finney512::FieldElement::from_bytes(&a_bytes.into()).unwrap();
-        let fe_b = finney512::FieldElement::from_bytes(&b_bytes.into()).unwrap();
-        check_field!(finney512, &p, &inp.a512, &a_big, &b_big, fe_a, fe_b);
+        let fe_a = secp512k1::FieldElement::from_bytes(&a_bytes.into()).unwrap();
+        let fe_b = secp512k1::FieldElement::from_bytes(&b_bytes.into()).unwrap();
+        check_field!(secp512k1, &p, &inp.a512, &a_big, &b_big, fe_a, fe_b);
 
-        let ka = <finney512::Scalar as Reduce<finney512::FieldBytes>>::reduce(&inp.a512.into());
-        let kb = <finney512::Scalar as Reduce<finney512::FieldBytes>>::reduce(&inp.b512.into());
-        let split = finney512::split_scalar_glv(&ka);
+        let ka = <secp512k1::Scalar as Reduce<secp512k1::FieldBytes>>::reduce(&inp.a512.into());
+        let kb = <secp512k1::Scalar as Reduce<secp512k1::FieldBytes>>::reduce(&inp.b512.into());
+        let split = secp512k1::split_scalar_glv(&ka);
         let k1 = BigUint::from_bytes_be(&<[u8; 64]>::from(split.k1.to_be_bytes()));
         let k2 = BigUint::from_bytes_be(&<[u8; 64]>::from(split.k2.to_be_bytes()));
         assert!(k1 < (BigUint::from(1u32) << 256));
@@ -187,14 +187,14 @@ fuzz_target!(|inp: DiffInput| {
             BigUint::from_bytes_be(ka.to_repr().as_slice())
         );
 
-        let p_pt = finney512::mul_base_ct(&ka);
+        let p_pt = secp512k1::mul_base_ct(&ka);
         assert_eq!(
-            finney512::mul_ct(&finney512::ProjectivePoint::GENERATOR, &ka),
+            secp512k1::mul_ct(&secp512k1::ProjectivePoint::GENERATOR, &ka),
             p_pt
         );
         assert_eq!(
-            finney512::double_mul_vartime(&kb, &p_pt, &ka),
-            finney512::mul_ct(&p_pt, &kb) + p_pt
+            secp512k1::double_mul_vartime(&kb, &p_pt, &ka),
+            secp512k1::mul_ct(&p_pt, &kb) + p_pt
         );
     }
 });

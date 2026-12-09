@@ -8,6 +8,13 @@ from string import Template
 
 from parameters import HERE, ROOT, parameters, pinned_lean_package, verify_theorems
 
+CURVES = (
+    ("secp384k1", "Secp384k1", 384, "secp384k1_fp_solinas.rs", "secp384k1_fp_dettman.rs"),
+    ("secp512k1", "Secp512k1", 512, "secp512k1_fp_solinas.rs", "secp512k1_fp_dettman.rs"),
+    ("finney384", "Finney384", 384, "fp384_solinas.rs", "fp384_dettman.rs"),
+    ("finney512", "Finney512", 512, "fp512_solinas.rs", "fp512_dettman.rs"),
+)
+
 
 def capture(pattern, text):
     match = re.search(pattern, text)
@@ -21,10 +28,10 @@ def rust_body(source, name):
     return re.sub(r"//[^\n]*|#\[allow\([^\]]+\)\]|\s+", "", body)
 
 
-def glv(width):
-    src = ROOT / "src" / f"finney{width}"
+def glv(curve, ns, width):
+    src = ROOT / "src" / curve
     glv_source = (src / "glv.rs").read_text()
-    params = parameters(width)
+    params = parameters(curve)
     order, eigen = params["n"], params["lambda"]
 
     def constant(name):
@@ -58,7 +65,9 @@ def glv(width):
         if rust_body(glv_source, name) != re.sub(r"\s+", "", model):
             raise ValueError(f"review the proof translation of {name}")
     qshift, bitshift = map(int, shifts.groups())
-    scale = 1 << {384: 575, 512: 768}[width]
+    if bitshift != qshift - 1:
+        raise ValueError("unexpected rounding bit shift")
+    scale = 1 << (width + qshift)
     word = 1 << width
     digits = int(capture(r"half_nibbles:\s*(\d+)", (src / "mod.rs").read_text()))
     if 4 * digits != width // 2:
@@ -69,7 +78,7 @@ def glv(width):
     if a1 * b2 - a2 * b1 != order or ml != order - eigen:
         raise ValueError("lattice determinant or negated eigenvalue differs")
     values = {
-        "WIDTH": width,
+        "NS": ns,
         "WIDE": word**2,
         "WORD": word,
         "ORDER": order,
@@ -98,11 +107,11 @@ def glv(width):
     return Template((HERE / "Glv.lean.in").read_text()).substitute(values)
 
 
-def solinas(width):
+def solinas(curve, ns, sol_file, det_file):
     src = ROOT / "src" / "fiat"
-    sol = (src / f"fp{width}_solinas.rs").read_text()
-    det = (src / f"fp{width}_dettman.rs").read_text()
-    wrapper = (ROOT / "src" / f"finney{width}" / "field.rs").read_text()
+    sol = (src / sol_file).read_text()
+    det = (src / det_file).read_text()
+    wrapper = (ROOT / "src" / curve / "field.rs").read_text()
     limbs = int(capture(r"\blimbs:\s*(\d+),", wrapper))
 
     def maxima(line):
@@ -141,14 +150,14 @@ def solinas(width):
         {pair for source, dest in edges for pair in zip(source, dest, strict=True)}
     )
     conditions = " ∧ ".join(f"(x ≤ {a} → x ≤ {b})" for a, b in inequalities)
-    return f"\nnamespace Finney{width}\ntheorem limb_bounds (x : ℕ) : {conditions} := by omega\nend Finney{width}\n"
+    return f"\nnamespace {ns}\ntheorem limb_bounds (x : ℕ) : {conditions} := by omega\nend {ns}\n"
 
 
 def check(lean):
     with tempfile.TemporaryDirectory() as tmp:
-        for width in (384, 512):
+        for curve, ns, width, sol_file, det_file in CURVES:
             names = [
-                f"Finney{width}.{name}"
+                f"{ns}.{name}"
                 for name in (
                     "round_high",
                     "split_bounds",
@@ -161,13 +170,15 @@ def check(lean):
                     "limb_bounds",
                 )
             ]
-            script = Path(tmp) / f"Finney{width}.lean"
+            script = Path(tmp) / f"{ns}.lean"
             script.write_text(
-                glv(width) + solinas(width) + "".join(f"#print axioms {n}\n" for n in names)
+                glv(curve, ns, width)
+                + solinas(curve, ns, sol_file, det_file)
+                + "".join(f"#print axioms {n}\n" for n in names)
             )
             verify_theorems(lean, script, names)
             print(
-                f"Finney-{width}: GLV rounding, signed decomposition, radix-16 recoding and Solinas limb bounds verified"
+                f"{ns}: GLV rounding, signed decomposition, radix-16 recoding and Solinas limb bounds verified"
             )
 
 

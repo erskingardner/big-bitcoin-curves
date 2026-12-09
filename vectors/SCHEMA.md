@@ -1,30 +1,41 @@
 # Cross-Implementation Test-Vector Schemas (`finneycurves-vectors-v1` & `finneycurves-protocols-v1`)
 
-This directory contains language-neutral, deterministic JSON test vectors for cross-checking independent implementations of **Finney-384 (`secp384k1`)** and **Finney-512 (`secp512k1` candidate)** without sharing source code:
+This directory contains language-neutral, deterministic JSON test vectors for cross-checking independent implementations of **`secp384k1`** and **`secp512k1`** (default) as well as **Finney-384** and **Finney-512** (`--features finney`) without sharing source code:
 
-- **Core arithmetic, group law & encodings (`finneycurves-vectors-v1` — 340 records):**
-  - [`finney384_v1.json`](finney384_v1.json) — 179 records (`p = 2^384 − 225,114,369`, 48-byte field/scalar width)
-  - [`finney512_v1.json`](finney512_v1.json) — 161 records (`p = 2^512 − 314,258,493`, 64-byte field/scalar width)
-- **Protocols: Schnorr, Taproot x-only tweaking, ECDH, ElligatorSwift & MuSig2 (`finneycurves-protocols-v1` — 88 records):**
-  - [`finney384_protocols_v1.json`](finney384_protocols_v1.json) — 44 records (`SHA-384`, 48-byte keys, 96-byte sigs/ellswift, 98-byte nonces)
-  - [`finney512_protocols_v1.json`](finney512_protocols_v1.json) — 44 records (`SHA-512`, 64-byte keys, 128-byte sigs/ellswift, 130-byte nonces)
+- **Default `secp384k1` & `secp512k1` vectors (410 records, cross-checked live against `callebtc/secp384k1` & `callebtc/libsecp512k1`):**
+  - [`secp384k1_v1.json`](secp384k1_v1.json) — 161 core records (`p = 2^384 − 25,454,517`, `y² = x³ + 10`, 48-byte field/scalar width)
+  - [`secp512k1_v1.json`](secp512k1_v1.json) — 161 core records (`p = 2^512 − 115,401,765`, `y² = x³ + 3`, 64-byte field/scalar width)
+  - [`secp384k1_protocols_v1.json`](secp384k1_protocols_v1.json) — 44 protocol records (`SHA-384`, `BIP0340-384/*`, `bip324_ellswift_xonly_ecdh_384`, `KeyAgg-384`/`MuSig-384/*`)
+  - [`secp512k1_protocols_v1.json`](secp512k1_protocols_v1.json) — 44 protocol records (`SHA-512`, `BIP0340-512/*`, `bip324_ellswift_xonly_ecdh_512`, `KeyAgg-512`/`MuSig-512/*`)
+- **Opt-in `--features finney` vectors (`Finney-384` & `Finney-512` — 428 records, cross-checked live against `roasbeef/finneycurves`):**
+  - [`finney384_v1.json`](finney384_v1.json) — 179 core records (`p = 2^384 − 225,114,369`, `y² = x³ + 7`)
+  - [`finney512_v1.json`](finney512_v1.json) — 161 core records (`p = 2^512 − 314,258,493`, `y² = x³ + 7`)
+  - [`finney384_protocols_v1.json`](finney384_protocols_v1.json) — 44 protocol records (`SHA-384`, `secp384k1/*`)
+  - [`finney512_protocols_v1.json`](finney512_protocols_v1.json) — 44 protocol records (`SHA-512`, `secp512k1/*`)
 
 See [`docs/PROTOCOL_SPECS.md`](../docs/PROTOCOL_SPECS.md) for the complete table distinguishing **upstream-verified (`roasbeef/finneycurves`)** rules from **`draft-finneycurves-rs`** domain-separation tags that a Go implementation must match.
 
 ## Generation & Cross-Check Commands
 
 ```sh
-# Regenerate JSON vector files from finneycurves-rs:
+# Regenerate default secp384k1 & secp512k1 JSON vector files:
 cargo run --release --example gen_vectors
+
+# Regenerate all 8 JSON vector files (including --features finney):
+cargo run --release --features finney --example gen_vectors
 
 # Verify committed JSON files match deterministic generation (CI check):
 cargo run --release --example gen_vectors -- --check
+cargo run --release --features finney --example gen_vectors -- --check
 
-# Validate committed JSON files against finneycurves-rs (bigint & fiat) + num-bigint:
-cargo nextest run --release vectors
-RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo nextest run --release vectors
+# Validate committed JSON files against finneycurves-rs (solinas, bigint & fiat):
+cargo nextest run --release --features finney vectors
+RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo nextest run --release --features finney vectors
 
-# Cross-check committed JSON files against roasbeef/finneycurves (Go) via black-box external module:
+# Cross-check default secp384k1 & secp512k1 JSON files live against callebtc C libraries:
+./scripts/crosscheck-c.sh
+
+# Cross-check Finney JSON files live against roasbeef/finneycurves (Go):
 ./scripts/crosscheck-go.sh
 ```
 

@@ -1,8 +1,8 @@
 //! Formally verified `fiat-crypto` (`v0.1.6`) field arithmetic.
 //!
-//! - `fp*_64` / `fn*_64`: `word-by-word-montgomery` base and scalar fields, used by
+//! - `*fp*_64` / `*fn*_64`: `word-by-word-montgomery` base and scalar fields, used by
 //!   `finneycurves_backend = "fiat"`.
-//! - `fp*_dettman` / `fp*_solinas`: special-form (`p = 2^k - c`) base-field arithmetic in an
+//! - `*fp*_dettman` / `*fp*_solinas`: special-form (`p = 2^k - c`) base-field arithmetic in an
 //!   unsaturated radix (`dettman-multiplication` for `mul`/`square`, `unsaturated-solinas`
 //!   for `carry`/`add`/`sub`/`opp`/`to_bytes`/`from_bytes`), used by
 //!   `finneycurves_backend = "solinas"`, the default on 64-bit targets. See
@@ -35,16 +35,16 @@ compile_error!(
 
 #[cfg(all(target_pointer_width = "64", any(finneycurves_backend = "fiat", test)))]
 #[rustfmt::skip]
-pub(crate) mod fn384_64;
+pub(crate) mod secp384k1_fn_64;
 #[cfg(all(target_pointer_width = "64", any(finneycurves_backend = "fiat", test)))]
 #[rustfmt::skip]
-pub(crate) mod fn512_64;
+pub(crate) mod secp384k1_fp_64;
 #[cfg(all(target_pointer_width = "64", any(finneycurves_backend = "fiat", test)))]
 #[rustfmt::skip]
-pub(crate) mod fp384_64;
+pub(crate) mod secp512k1_fn_64;
 #[cfg(all(target_pointer_width = "64", any(finneycurves_backend = "fiat", test)))]
 #[rustfmt::skip]
-pub(crate) mod fp512_64;
+pub(crate) mod secp512k1_fp_64;
 
 // The special-form modules only use `u64` / `u128` arithmetic, so they build on every target.
 // Outside of tests they are compiled only when the `solinas` field backend is active.
@@ -58,7 +58,7 @@ pub(crate) mod fp512_64;
     )
 ))]
 #[rustfmt::skip]
-pub(crate) mod fp384_dettman;
+pub(crate) mod secp384k1_fp_dettman;
 #[cfg(any(
     test,
     finneycurves_backend = "solinas",
@@ -66,28 +66,114 @@ pub(crate) mod fp384_dettman;
         not(finneycurves_backend = "bigint"),
         not(finneycurves_backend = "fiat"),
         target_pointer_width = "64"
+    )
+))]
+#[rustfmt::skip]
+pub(crate) mod secp384k1_fp_solinas;
+#[cfg(any(
+    test,
+    finneycurves_backend = "solinas",
+    all(
+        not(finneycurves_backend = "bigint"),
+        not(finneycurves_backend = "fiat"),
+        target_pointer_width = "64"
+    )
+))]
+#[rustfmt::skip]
+pub(crate) mod secp512k1_fp_dettman;
+#[cfg(any(
+    test,
+    finneycurves_backend = "solinas",
+    all(
+        not(finneycurves_backend = "bigint"),
+        not(finneycurves_backend = "fiat"),
+        target_pointer_width = "64"
+    )
+))]
+#[rustfmt::skip]
+pub(crate) mod secp512k1_fp_solinas;
+
+#[cfg(all(
+    feature = "finney",
+    target_pointer_width = "64",
+    any(finneycurves_backend = "fiat", test)
+))]
+#[rustfmt::skip]
+pub(crate) mod fn384_64;
+#[cfg(all(
+    feature = "finney",
+    target_pointer_width = "64",
+    any(finneycurves_backend = "fiat", test)
+))]
+#[rustfmt::skip]
+pub(crate) mod fn512_64;
+#[cfg(all(
+    feature = "finney",
+    target_pointer_width = "64",
+    any(finneycurves_backend = "fiat", test)
+))]
+#[rustfmt::skip]
+pub(crate) mod fp384_64;
+#[cfg(all(
+    feature = "finney",
+    target_pointer_width = "64",
+    any(finneycurves_backend = "fiat", test)
+))]
+#[rustfmt::skip]
+pub(crate) mod fp512_64;
+
+#[cfg(all(
+    feature = "finney",
+    any(
+        test,
+        finneycurves_backend = "solinas",
+        all(
+            not(finneycurves_backend = "bigint"),
+            not(finneycurves_backend = "fiat"),
+            target_pointer_width = "64"
+        )
+    )
+))]
+#[rustfmt::skip]
+pub(crate) mod fp384_dettman;
+#[cfg(all(
+    feature = "finney",
+    any(
+        test,
+        finneycurves_backend = "solinas",
+        all(
+            not(finneycurves_backend = "bigint"),
+            not(finneycurves_backend = "fiat"),
+            target_pointer_width = "64"
+        )
     )
 ))]
 #[rustfmt::skip]
 pub(crate) mod fp384_solinas;
-#[cfg(any(
-    test,
-    finneycurves_backend = "solinas",
-    all(
-        not(finneycurves_backend = "bigint"),
-        not(finneycurves_backend = "fiat"),
-        target_pointer_width = "64"
+#[cfg(all(
+    feature = "finney",
+    any(
+        test,
+        finneycurves_backend = "solinas",
+        all(
+            not(finneycurves_backend = "bigint"),
+            not(finneycurves_backend = "fiat"),
+            target_pointer_width = "64"
+        )
     )
 ))]
 #[rustfmt::skip]
 pub(crate) mod fp512_dettman;
-#[cfg(any(
-    test,
-    finneycurves_backend = "solinas",
-    all(
-        not(finneycurves_backend = "bigint"),
-        not(finneycurves_backend = "fiat"),
-        target_pointer_width = "64"
+#[cfg(all(
+    feature = "finney",
+    any(
+        test,
+        finneycurves_backend = "solinas",
+        all(
+            not(finneycurves_backend = "bigint"),
+            not(finneycurves_backend = "fiat"),
+            target_pointer_width = "64"
+        )
     )
 ))]
 #[rustfmt::skip]

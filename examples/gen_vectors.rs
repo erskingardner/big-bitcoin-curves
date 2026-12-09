@@ -1,12 +1,14 @@
 //! Deterministic generator and `--check` verifier for cross-implementation test vectors:
-//! - `vectors/finney384_v1.json` (`Finney-384` / `secp384k1`)
-//! - `vectors/finney512_v1.json` (`Finney-512` / `secp512k1` candidate)
+//! - `vectors/secp384k1_v1.json` & `vectors/secp384k1_protocols_v1.json` (`secp384k1`)
+//! - `vectors/secp512k1_v1.json` & `vectors/secp512k1_protocols_v1.json` (`secp512k1`)
+//! - Under `--features finney`: `vectors/finney384*_v1.json` & `vectors/finney512*_v1.json`
 //!
-//! Schema documented in `vectors/SCHEMA.md` (`finneycurves-vectors-v1`).
+//! Schema documented in `vectors/SCHEMA.md` (`finneycurves-vectors-v1` / `finneycurves-protocols-v1`).
 //!
 //! Usage:
 //!   cargo run --release --example gen_vectors
-//!   cargo run --release --example gen_vectors -- --check
+//!   cargo run --release --features finney --example gen_vectors
+//!   cargo run --release --features finney --example gen_vectors -- --check
 
 #![allow(missing_docs)]
 
@@ -19,8 +21,10 @@ use finneycurves::{
         point::AffineCoordinates,
         scalar::IsHigh,
     },
-    finney384, finney512,
+    secp384k1, secp512k1, sha2,
 };
+#[cfg(feature = "finney")]
+use finneycurves::{finney384, finney512};
 use num_bigint::{BigInt, BigUint};
 
 struct Rng(u64);
@@ -112,8 +116,18 @@ fn derive_euclid_basis(n: &BigUint, lambda: &BigUint) -> ((BigInt, BigInt), (Big
     (v1, v2)
 }
 
-fn glv_cliff_scalars(n: &BigUint, lambda: &BigUint, s_bits: usize) -> Vec<(String, BigUint)> {
-    let (v1, v2) = derive_euclid_basis(n, lambda);
+fn glv_cliff_scalars(
+    n: &BigUint,
+    lambda: &BigUint,
+    s_bits: usize,
+    fit_width_bits: Option<u64>,
+) -> Vec<(String, BigUint)> {
+    let (v1, mut v2) = derive_euclid_basis(n, lambda);
+    if let Some(w_bits) = fit_width_bits
+        && (((v2.1.magnitude() << s_bits) + (n >> 1u32)) / n).bits() > w_bits
+    {
+        v2 = (&v1.0 + &v2.0, &v1.1 + &v2.1);
+    }
     let g1 = ((v2.1.magnitude() << s_bits) + (n >> 1u32)) / n;
     let g2 = ((v1.1.magnitude() << s_bits) + (n >> 1u32)) / n;
     let s = BigUint::from(1u32) << s_bits;
@@ -152,6 +166,7 @@ macro_rules! impl_vector_generator {
         len: $len:expr,
         comp_len: $comp_len:expr,
         glv_shifts: [$($s_bits:expr),+],
+        glv_fit_width: $fit_w:expr,
         seed: $seed:expr
     ) => {
         #[allow(clippy::too_many_lines)]
@@ -365,10 +380,13 @@ macro_rules! impl_vector_generator {
                 pt_val_cases.push((format!("invalid_sec1_{tag_name}"), bad, g_xo));
             }
 
-            let gx_big = parse_hex(&gx_hex);
+            let small_on_curve_x = (1u32..)
+                .map(BigUint::from)
+                .find(|cx| bool::from($m::decode_xonly(&big_to_be::<$len>(cx)).is_some()))
+                .unwrap();
             for (lbl, bad_x) in [
                 ("noncanonical_x_eq_p", p.clone()),
-                ("noncanonical_x_eq_p_plus_gx", &p + &gx_big),
+                ("noncanonical_x_eq_p_plus_gx", &p + &small_on_curve_x),
                 ("noncanonical_x_all_ff", &two_8l - 1u32),
             ] {
                 let xb = big_to_be::<$len>(&bad_x);
@@ -509,7 +527,7 @@ macro_rules! impl_vector_generator {
 
             // Include GLV reciprocal-rounding cliffs across every specified shift (e.g. BOTH 2^575 and 2^576 on 384!).
             $(
-                for (lbl, k_cliff) in glv_cliff_scalars(&n, &lambda_big, $s_bits) {
+                for (lbl, k_cliff) in glv_cliff_scalars(&n, &lambda_big, $s_bits, $fit_w) {
                     let ps = (BigUint::from_bytes_be(&rng.next_bytes::<$len>()) % (&n - 1u32)) + 1u32;
                     let b_sc = BigUint::from_bytes_be(&rng.next_bytes::<$len>()) % &n;
                     sm_cases.push((lbl, k_cliff.clone(), ps, k_cliff, b_sc));
@@ -585,6 +603,31 @@ macro_rules! impl_vector_generator {
 }
 
 impl_vector_generator!(
+    fn_name: generate_secp384k1_json,
+    mod_name: secp384k1,
+    curve_label: "secp384k1",
+    sys_label: "secp384k1",
+    len: 48,
+    comp_len: 49,
+    glv_shifts: [576],
+    glv_fit_width: Some(384),
+    seed: 0x3840_CA11_2026_0003
+);
+
+impl_vector_generator!(
+    fn_name: generate_secp512k1_json,
+    mod_name: secp512k1,
+    curve_label: "secp512k1",
+    sys_label: "secp512k1",
+    len: 64,
+    comp_len: 65,
+    glv_shifts: [768],
+    glv_fit_width: Some(512),
+    seed: 0x5120_CA11_2026_0004
+);
+
+#[cfg(feature = "finney")]
+impl_vector_generator!(
     fn_name: generate_finney384_json,
     mod_name: finney384,
     curve_label: "Finney-384",
@@ -592,9 +635,11 @@ impl_vector_generator!(
     len: 48,
     comp_len: 49,
     glv_shifts: [575, 576],
+    glv_fit_width: None,
     seed: 0x3840_F14E_2026_0001
 );
 
+#[cfg(feature = "finney")]
 impl_vector_generator!(
     fn_name: generate_finney512_json,
     mod_name: finney512,
@@ -603,6 +648,7 @@ impl_vector_generator!(
     len: 64,
     comp_len: 65,
     glv_shifts: [768],
+    glv_fit_width: None,
     seed: 0x5120_F14E_2026_0002
 );
 
@@ -610,9 +656,17 @@ macro_rules! impl_protocol_vector_generator {
     (
         fn_name: $fn_name:ident,
         mod_name: $m:ident,
+        hasher: $hasher:ty,
         curve_label: $curve_label:expr,
         sys_label: $sys_label:expr,
         hash_name: $hash_name:expr,
+        schnorr_status_header: $schnorr_status_hdr:expr,
+        schnorr_nil_aux_rule: $schnorr_nil_aux_rule:expr,
+        ellswift_tags_status_header: $ellswift_tags_status_hdr:expr,
+        musig2_final_sig_status_header: $musig2_final_status_hdr:expr,
+        musig2_tags_status_header: $musig2_tags_status_hdr:expr,
+        tags_status_short: $tags_status_short:expr,
+        emit_musig_pubnonces: $emit_musig_pn:expr,
         len: $len:expr,
         comp_len: $comp_len:expr,
         sig_len: $sig_len:expr,
@@ -642,7 +696,8 @@ macro_rules! impl_protocol_vector_generator {
             writeln!(j, "  \"domain_tags_and_status\": {{").unwrap();
             writeln!(
                 j,
-                "    \"schnorr_status\": \"upstream-verified (github.com/roasbeef/finneycurves)\","
+                "    \"schnorr_status\": \"{}\",",
+                $schnorr_status_hdr
             )
             .unwrap();
             writeln!(j, "    \"schnorr_aux_tag\": \"{}\",", $m::schnorr::AUX_TAG).unwrap();
@@ -655,7 +710,8 @@ macro_rules! impl_protocol_vector_generator {
             .unwrap();
             writeln!(
                 j,
-                "    \"schnorr_nil_aux_rule\": \"zero-masked (aux_rand = 0x00^field_bytes, matching Go Sign(msg, nil))\","
+                "    \"schnorr_nil_aux_rule\": \"{}\",",
+                $schnorr_nil_aux_rule
             )
             .unwrap();
             writeln!(
@@ -665,7 +721,8 @@ macro_rules! impl_protocol_vector_generator {
             .unwrap();
             writeln!(
                 j,
-                "    \"ecdh_kdf_status\": \"draft-finneycurves-rs ({}(encode_compressed(d * P)))\",",
+                "    \"ecdh_kdf_status\": \"{} ({}(encode_compressed(d * P)))\",",
+                $tags_status_short,
                 $hash_name
             )
             .unwrap();
@@ -682,7 +739,8 @@ macro_rules! impl_protocol_vector_generator {
             .unwrap();
             writeln!(
                 j,
-                "    \"ellswift_hash_tags_status\": \"draft-finneycurves-rs (must match on Go side for deterministic create & BIP-324 XDH)\","
+                "    \"ellswift_hash_tags_status\": \"{}\",",
+                $ellswift_tags_status_hdr
             )
             .unwrap();
             writeln!(
@@ -699,12 +757,14 @@ macro_rules! impl_protocol_vector_generator {
             .unwrap();
             writeln!(
                 j,
-                "    \"musig2_final_sig_status\": \"upstream-verified (reuses schnorr_challenge_tag; verifies under Go PublicKey.Verify)\","
+                "    \"musig2_final_sig_status\": \"{}\",",
+                $musig2_final_status_hdr
             )
             .unwrap();
             writeln!(
                 j,
-                "    \"musig2_internal_tags_status\": \"draft-finneycurves-rs (must match on Go side for KeyAgg, NonceGen, and Session)\","
+                "    \"musig2_internal_tags_status\": \"{}\",",
+                $musig2_tags_status_hdr
             )
             .unwrap();
             writeln!(
@@ -745,8 +805,8 @@ macro_rules! impl_protocol_vector_generator {
             .unwrap();
             writeln!(j, "  }},").unwrap();
 
-            // 1. schnorr_sign_verify (upstream-verified against Go Sign & Verify)
-            let cliffs = glv_cliff_scalars(&n, &lambda, $s_bits);
+            // 1. schnorr_sign_verify
+            let cliffs = glv_cliff_scalars(&n, &lambda, $s_bits, Some(($len * 8) as u64));
             let mut sk_cases: Vec<(String, [u8; $len])> = vec![
                 ("sk_1_generator".to_string(), big_to_be::<$len>(&BigUint::from(1u32))),
                 ("sk_2".to_string(), big_to_be::<$len>(&BigUint::from(2u32))),
@@ -1004,7 +1064,8 @@ macro_rules! impl_protocol_vector_generator {
                 let shared_kdf = $m::ecdh::diffie_hellman(&a_nz, &pk_b_pt).unwrap();
                 writeln!(
                     j,
-                    "    {{ \"label\": \"ecdh_pair_{i}\", \"point_status\": \"upstream-verified\", \"kdf_status\": \"draft-finneycurves-rs\", \"alice_sk\": \"{}\", \"alice_pk_compressed\": \"{}\", \"bob_sk\": \"{}\", \"bob_pk_compressed\": \"{}\", \"shared_x\": \"{}\", \"shared_y\": \"{}\", \"kdf_sha_compressed\": \"{}\" }}{comma}",
+                    "    {{ \"label\": \"ecdh_pair_{i}\", \"point_status\": \"upstream-verified\", \"kdf_status\": \"{}\", \"alice_sk\": \"{}\", \"alice_pk_compressed\": \"{}\", \"bob_sk\": \"{}\", \"bob_pk_compressed\": \"{}\", \"shared_x\": \"{}\", \"shared_y\": \"{}\", \"kdf_sha_compressed\": \"{}\" }}{comma}",
+                    $tags_status_short,
                     hex_encode(&a_bytes),
                     hex_encode(&pk_a),
                     hex_encode(&b_bytes),
@@ -1072,7 +1133,8 @@ macro_rules! impl_protocol_vector_generator {
                 let xdh_key = $m::ellswift::bip324_ecdh_xonly(&b_ell, &a_ell, &a_sk, true);
                 writeln!(
                     j,
-                    "    {{ \"label\": \"bip324_handshake_{i}\", \"raw_x_status\": \"upstream-verified\", \"tags_status\": \"draft-finneycurves-rs\", \"alice_sk\": \"{}\", \"alice_aux\": \"{}\", \"alice_ellswift\": \"{}\", \"alice_xonly_pk\": \"{}\", \"bob_sk\": \"{}\", \"bob_aux\": \"{}\", \"bob_ellswift\": \"{}\", \"bob_xonly_pk\": \"{}\", \"shared_x_raw\": \"{}\", \"bip324_xdh_shared_secret\": \"{}\" }}{comma}",
+                    "    {{ \"label\": \"bip324_handshake_{i}\", \"raw_x_status\": \"upstream-verified\", \"tags_status\": \"{}\", \"alice_sk\": \"{}\", \"alice_aux\": \"{}\", \"alice_ellswift\": \"{}\", \"alice_xonly_pk\": \"{}\", \"bob_sk\": \"{}\", \"bob_aux\": \"{}\", \"bob_ellswift\": \"{}\", \"bob_xonly_pk\": \"{}\", \"shared_x_raw\": \"{}\", \"bip324_xdh_shared_secret\": \"{}\" }}{comma}",
+                    $tags_status_short,
                     hex_encode(&a_sk_bytes),
                     hex_encode(&a_aux),
                     hex_encode(a_ell.as_bytes()),
@@ -1107,7 +1169,12 @@ macro_rules! impl_protocol_vector_generator {
                 $m::musig2::key_sort(&mut pks);
                 let keyagg = $m::musig2::KeyAggContext::new(&pks).unwrap();
                 let agg_x = keyagg.xonly_pubkey().to_bytes();
-                let msg = b"MuSig2 2-of-2 untweaked vector";
+                let msg_digest = <$hasher>::digest(b"MuSig2 2-of-2 untweaked vector");
+                let msg: &[u8] = if $emit_musig_pn {
+                    msg_digest.as_slice()
+                } else {
+                    b"MuSig2 2-of-2 untweaked vector"
+                };
                 let r1 = rng.next_bytes::<$len>();
                 let r2 = rng.next_bytes::<$len>();
                 let (sec1, pub1) =
@@ -1121,9 +1188,25 @@ macro_rules! impl_protocol_vector_generator {
                 let ps1 = sess.sign(sec1, &sk1, &pks).unwrap();
                 let ps2 = sess.sign(sec2, &sk2, &pks).unwrap();
                 let agg_sig = sess.partial_sig_agg(&[ps1, ps2]).unwrap();
+                let extra_pn = if $emit_musig_pn {
+                    format!(
+                        ", \"signer_sks\": [\"{}\", \"{}\"], \"signer_pks\": [\"{}\", \"{}\"], \"rand_seeds\": [\"{}\", \"{}\"], \"pubnonces\": [\"{}\", \"{}\"]",
+                        hex_encode(&sk1),
+                        hex_encode(&sk2),
+                        hex_encode(&pk1),
+                        hex_encode(&pk2),
+                        hex_encode(&r1),
+                        hex_encode(&r2),
+                        hex_encode(&pub1.to_bytes()),
+                        hex_encode(&pub2.to_bytes()),
+                    )
+                } else {
+                    String::new()
+                };
                 writeln!(
                     j,
-                    "    {{ \"label\": \"musig2_2of2_untweaked\", \"final_sig_status\": \"upstream-verified\", \"internal_tags_status\": \"draft-finneycurves-rs\", \"pubkeys_sorted\": [\"{}\", \"{}\"], \"plain_tweak\": null, \"xonly_tweak\": null, \"agg_xonly_pk\": \"{}\", \"aggnonce\": \"{}\", \"msg\": \"{}\", \"partial_sigs\": [\"{}\", \"{}\"], \"agg_sig\": \"{}\" }},",
+                    "    {{ \"label\": \"musig2_2of2_untweaked\", \"final_sig_status\": \"upstream-verified\", \"internal_tags_status\": \"{}\", \"pubkeys_sorted\": [\"{}\", \"{}\"], \"plain_tweak\": null, \"xonly_tweak\": null, \"agg_xonly_pk\": \"{}\", \"aggnonce\": \"{}\", \"msg\": \"{}\", \"partial_sigs\": [\"{}\", \"{}\"]{extra_pn}, \"agg_sig\": \"{}\" }},",
+                    $tags_status_short,
                     hex_encode(&pks[0]),
                     hex_encode(&pks[1]),
                     hex_encode(&agg_x),
@@ -1146,7 +1229,12 @@ macro_rules! impl_protocol_vector_generator {
                 keyagg = keyagg.apply_tweak(&t_plain, false).unwrap();
                 keyagg = keyagg.apply_tweak(&t_xonly, true).unwrap();
                 let agg_x = keyagg.xonly_pubkey().to_bytes();
-                let msg = b"MuSig2 3-of-3 plain+xonly tweaked vector";
+                let msg_digest = <$hasher>::digest(b"MuSig2 3-of-3 plain+xonly tweaked vector");
+                let msg: &[u8] = if $emit_musig_pn {
+                    msg_digest.as_slice()
+                } else {
+                    b"MuSig2 3-of-3 plain+xonly tweaked vector"
+                };
                 let r1 = rng.next_bytes::<$len>();
                 let r2 = rng.next_bytes::<$len>();
                 let r3 = rng.next_bytes::<$len>();
@@ -1165,9 +1253,29 @@ macro_rules! impl_protocol_vector_generator {
                 let ps2 = sess.sign(sec2, &sk2, &pks).unwrap();
                 let ps3 = sess.sign(sec3, &sk3, &pks).unwrap();
                 let agg_sig = sess.partial_sig_agg(&[ps1, ps2, ps3]).unwrap();
+                let extra_pn = if $emit_musig_pn {
+                    format!(
+                        ", \"signer_sks\": [\"{}\", \"{}\", \"{}\"], \"signer_pks\": [\"{}\", \"{}\", \"{}\"], \"rand_seeds\": [\"{}\", \"{}\", \"{}\"], \"pubnonces\": [\"{}\", \"{}\", \"{}\"]",
+                        hex_encode(&sk1),
+                        hex_encode(&sk2),
+                        hex_encode(&sk3),
+                        hex_encode(&pk1),
+                        hex_encode(&pk2),
+                        hex_encode(&pk3),
+                        hex_encode(&r1),
+                        hex_encode(&r2),
+                        hex_encode(&r3),
+                        hex_encode(&pub1.to_bytes()),
+                        hex_encode(&pub2.to_bytes()),
+                        hex_encode(&pub3.to_bytes()),
+                    )
+                } else {
+                    String::new()
+                };
                 writeln!(
                     j,
-                    "    {{ \"label\": \"musig2_3of3_plain_and_xonly_tweaked\", \"final_sig_status\": \"upstream-verified\", \"internal_tags_status\": \"draft-finneycurves-rs\", \"pubkeys_sorted\": [\"{}\", \"{}\", \"{}\"], \"plain_tweak\": \"{}\", \"xonly_tweak\": \"{}\", \"agg_xonly_pk\": \"{}\", \"aggnonce\": \"{}\", \"msg\": \"{}\", \"partial_sigs\": [\"{}\", \"{}\", \"{}\"], \"agg_sig\": \"{}\" }},",
+                    "    {{ \"label\": \"musig2_3of3_plain_and_xonly_tweaked\", \"final_sig_status\": \"upstream-verified\", \"internal_tags_status\": \"{}\", \"pubkeys_sorted\": [\"{}\", \"{}\", \"{}\"], \"plain_tweak\": \"{}\", \"xonly_tweak\": \"{}\", \"agg_xonly_pk\": \"{}\", \"aggnonce\": \"{}\", \"msg\": \"{}\", \"partial_sigs\": [\"{}\", \"{}\", \"{}\"]{extra_pn}, \"agg_sig\": \"{}\" }},",
+                    $tags_status_short,
                     hex_encode(&pks[0]),
                     hex_encode(&pks[1]),
                     hex_encode(&pks[2]),
@@ -1190,7 +1298,12 @@ macro_rules! impl_protocol_vector_generator {
                 $m::musig2::key_sort(&mut pks);
                 let keyagg = $m::musig2::KeyAggContext::new(&pks).unwrap();
                 let agg_x = keyagg.xonly_pubkey().to_bytes();
-                let msg = b"MuSig2 stateless deterministic final signer";
+                let msg_digest = <$hasher>::digest(b"MuSig2 stateless deterministic final signer");
+                let msg: &[u8] = if $emit_musig_pn {
+                    msg_digest.as_slice()
+                } else {
+                    b"MuSig2 stateless deterministic final signer"
+                };
                 let r1 = rng.next_bytes::<$len>();
                 let (sec1, pub1) =
                     $m::musig2::nonce_gen_internal(&r1, Some(&sk1), &pk1, Some(&agg_x), Some(msg), None)
@@ -1210,9 +1323,21 @@ macro_rules! impl_protocol_vector_generator {
                 let sess = $m::musig2::Session::new(keyagg, &aggnonce, msg);
                 let ps1 = sess.sign(sec1, &sk1, &pks).unwrap();
                 let agg_sig = sess.partial_sig_agg(&[ps1, ps2]).unwrap();
+                let extra_pn = if $emit_musig_pn {
+                    format!(
+                        ", \"signer_pks\": [\"{}\", \"{}\"], \"pubnonces\": [\"{}\", \"{}\"]",
+                        hex_encode(&pk1),
+                        hex_encode(&pk2),
+                        hex_encode(&pub1.to_bytes()),
+                        hex_encode(&pub2.to_bytes()),
+                    )
+                } else {
+                    String::new()
+                };
                 writeln!(
                     j,
-                    "    {{ \"label\": \"musig2_2of2_deterministic_signer2\", \"final_sig_status\": \"upstream-verified\", \"internal_tags_status\": \"draft-finneycurves-rs\", \"pubkeys_sorted\": [\"{}\", \"{}\"], \"plain_tweak\": null, \"xonly_tweak\": null, \"agg_xonly_pk\": \"{}\", \"aggnonce\": \"{}\", \"msg\": \"{}\", \"partial_sigs\": [\"{}\", \"{}\"], \"agg_sig\": \"{}\" }}",
+                    "    {{ \"label\": \"musig2_2of2_deterministic_signer2\", \"final_sig_status\": \"upstream-verified\", \"internal_tags_status\": \"{}\", \"pubkeys_sorted\": [\"{}\", \"{}\"], \"plain_tweak\": null, \"xonly_tweak\": null, \"agg_xonly_pk\": \"{}\", \"aggnonce\": \"{}\", \"msg\": \"{}\", \"partial_sigs\": [\"{}\", \"{}\"]{extra_pn}, \"agg_sig\": \"{}\" }}",
+                    $tags_status_short,
                     hex_encode(&pks[0]),
                     hex_encode(&pks[1]),
                     hex_encode(&agg_x),
@@ -1232,11 +1357,64 @@ macro_rules! impl_protocol_vector_generator {
 }
 
 impl_protocol_vector_generator!(
+    fn_name: generate_secp384k1_protocols_json,
+    mod_name: secp384k1,
+    hasher: sha2::Sha384,
+    curve_label: "secp384k1",
+    sys_label: "secp384k1",
+    hash_name: "SHA-384",
+    schnorr_status_header: "upstream-verified (github.com/callebtc/secp384k1)",
+    schnorr_nil_aux_rule: "zero-masked (aux_rand = 0x00^48 when aux == None/NULL, matching secp384k1_nonce_function_bip340)",
+    ellswift_tags_status_header: "upstream-verified XDH tag (bip324_ellswift_xonly_ecdh_384 in callebtc/secp384k1); create PRNG implementation-defined per BIP-324",
+    musig2_final_sig_status_header: "upstream-verified (verifies under callebtc/secp384k1 secp384k1_schnorrsig_verify)",
+    musig2_tags_status_header: "upstream-verified (KeyAgg-384 / MuSig-384 tags in callebtc/secp384k1)",
+    tags_status_short: "upstream-verified-c",
+    emit_musig_pubnonces: true,
+    len: 48,
+    comp_len: 49,
+    sig_len: 96,
+    ell_len: 96,
+    glv_shift: 576,
+    seed: 0x3840_CA11_2026_0033
+);
+
+impl_protocol_vector_generator!(
+    fn_name: generate_secp512k1_protocols_json,
+    mod_name: secp512k1,
+    hasher: sha2::Sha512,
+    curve_label: "secp512k1",
+    sys_label: "secp512k1",
+    hash_name: "SHA-512",
+    schnorr_status_header: "upstream-verified (github.com/callebtc/libsecp512k1)",
+    schnorr_nil_aux_rule: "zero-masked (aux_rand = 0x00^64 when aux == None/NULL, matching secp512k1_nonce_function_bip340)",
+    ellswift_tags_status_header: "upstream-verified XDH tag (bip324_ellswift_xonly_ecdh_512 in callebtc/libsecp512k1); create PRNG implementation-defined per BIP-324",
+    musig2_final_sig_status_header: "upstream-verified (verifies under callebtc/libsecp512k1 secp512k1_schnorrsig_verify)",
+    musig2_tags_status_header: "upstream-verified (KeyAgg-512 / MuSig-512 tags in callebtc/libsecp512k1)",
+    tags_status_short: "upstream-verified-c",
+    emit_musig_pubnonces: true,
+    len: 64,
+    comp_len: 65,
+    sig_len: 128,
+    ell_len: 128,
+    glv_shift: 768,
+    seed: 0x5120_CA11_2026_0044
+);
+
+#[cfg(feature = "finney")]
+impl_protocol_vector_generator!(
     fn_name: generate_finney384_protocols_json,
     mod_name: finney384,
+    hasher: sha2::Sha384,
     curve_label: "Finney-384",
     sys_label: "secp384k1",
     hash_name: "SHA-384",
+    schnorr_status_header: "upstream-verified (github.com/roasbeef/finneycurves)",
+    schnorr_nil_aux_rule: "zero-masked (aux_rand = 0x00^field_bytes, matching Go Sign(msg, nil))",
+    ellswift_tags_status_header: "draft-finneycurves-rs (must match on Go side for deterministic create & BIP-324 XDH)",
+    musig2_final_sig_status_header: "upstream-verified (reuses schnorr_challenge_tag; verifies under Go PublicKey.Verify)",
+    musig2_tags_status_header: "draft-finneycurves-rs (must match on Go side for KeyAgg, NonceGen, and Session)",
+    tags_status_short: "draft-finneycurves-rs",
+    emit_musig_pubnonces: false,
     len: 48,
     comp_len: 49,
     sig_len: 96,
@@ -1245,12 +1423,21 @@ impl_protocol_vector_generator!(
     seed: 0x3840_B340_2026_0011
 );
 
+#[cfg(feature = "finney")]
 impl_protocol_vector_generator!(
     fn_name: generate_finney512_protocols_json,
     mod_name: finney512,
+    hasher: sha2::Sha512,
     curve_label: "Finney-512",
     sys_label: "secp512k1",
     hash_name: "SHA-512",
+    schnorr_status_header: "upstream-verified (github.com/roasbeef/finneycurves)",
+    schnorr_nil_aux_rule: "zero-masked (aux_rand = 0x00^field_bytes, matching Go Sign(msg, nil))",
+    ellswift_tags_status_header: "draft-finneycurves-rs (must match on Go side for deterministic create & BIP-324 XDH)",
+    musig2_final_sig_status_header: "upstream-verified (reuses schnorr_challenge_tag; verifies under Go PublicKey.Verify)",
+    musig2_tags_status_header: "draft-finneycurves-rs (must match on Go side for KeyAgg, NonceGen, and Session)",
+    tags_status_short: "draft-finneycurves-rs",
+    emit_musig_pubnonces: false,
     len: 64,
     comp_len: 65,
     sig_len: 128,
@@ -1284,21 +1471,42 @@ fn main() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("vectors");
     fs::create_dir_all(&root).unwrap();
 
-    let json384 = generate_finney384_json();
-    let json512 = generate_finney512_json();
-    let proto384 = generate_finney384_protocols_json();
-    let proto512 = generate_finney512_protocols_json();
+    let secp_json384 = generate_secp384k1_json();
+    let secp_json512 = generate_secp512k1_json();
+    let secp_proto384 = generate_secp384k1_protocols_json();
+    let secp_proto512 = generate_secp512k1_protocols_json();
 
-    verify_or_write(&root.join("finney384_v1.json"), &json384, check_only);
-    verify_or_write(&root.join("finney512_v1.json"), &json512, check_only);
+    verify_or_write(&root.join("secp384k1_v1.json"), &secp_json384, check_only);
+    verify_or_write(&root.join("secp512k1_v1.json"), &secp_json512, check_only);
     verify_or_write(
-        &root.join("finney384_protocols_v1.json"),
-        &proto384,
+        &root.join("secp384k1_protocols_v1.json"),
+        &secp_proto384,
         check_only,
     );
     verify_or_write(
-        &root.join("finney512_protocols_v1.json"),
-        &proto512,
+        &root.join("secp512k1_protocols_v1.json"),
+        &secp_proto512,
         check_only,
     );
+
+    #[cfg(feature = "finney")]
+    {
+        let json384 = generate_finney384_json();
+        let json512 = generate_finney512_json();
+        let proto384 = generate_finney384_protocols_json();
+        let proto512 = generate_finney512_protocols_json();
+
+        verify_or_write(&root.join("finney384_v1.json"), &json384, check_only);
+        verify_or_write(&root.join("finney512_v1.json"), &json512, check_only);
+        verify_or_write(
+            &root.join("finney384_protocols_v1.json"),
+            &proto384,
+            check_only,
+        );
+        verify_or_write(
+            &root.join("finney512_protocols_v1.json"),
+            &proto512,
+            check_only,
+        );
+    }
 }

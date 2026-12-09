@@ -5,14 +5,14 @@
 #
 # Two families of modules are synthesized:
 #
-# 1. word-by-word-montgomery (64-bit limb width) for all four prime moduli
-#    (Finney-384 F_p and F_n; Finney-512 F_p and F_n), compatible with
+# 1. word-by-word-montgomery (64-bit limb width) for all eight prime moduli
+#    (secp384k1 / secp512k1 and Finney-384 / Finney-512 F_p and F_n), compatible with
 #    `primefield::fiat_monty_field_arithmetic!`. Used by `finneycurves_backend="fiat"`.
 #
 # 2. Special-form (`p = 2^k - c`) base-field arithmetic in an unsaturated radix, used by
 #    `finneycurves_backend="solinas"` (the default on 64-bit targets):
 #      - `dettman-multiplication`: `mul` and `square` (the algorithm of libsecp256k1's
-#        5x52 field, here 7x55 limbs for Finney-384 and 9x57 limbs for Finney-512);
+#        5x52 field, here 7x55 limbs for 384-bit and 9x57 limbs for 512-bit);
 #      - `unsaturated-solinas`: `carry`, `add`, `sub`, `opp`, `to_bytes`, `from_bytes`
 #        over the same limb weights.
 #    These are emitted with `--inline` so the small helpers can be inlined across modules.
@@ -112,11 +112,55 @@ trap 'rm -rf "$WORK_DIR"' EXIT
 ln -s "$FIAT_BIN" "${WORK_DIR}/fiat_crypto"
 mkdir -p "${WORK_DIR}/out"
 
-N384_HEX="0xfffffffffffffffffffffffffffffffffffffffffffffffe267ad6b9071c17330362ea374cbd1d5136432c91592e0c71"
-N512_HEX="0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffedd2794cdfcf7475fffe2f922d0c8587e7602d68aa9a8c11986d52c874fa9b077"
+SECP384K1_N_HEX="0xfffffffffffffffffffffffffffffffffffffffffffffffe86e734718d057d608e6711619496b4993b7dddc71b3d1467"
+SECP512K1_N_HEX="0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe1b15e6d415349d8b211d4426113d4d10351674f79d6849b3ffe147daf2637909"
+FINNEY_N384_HEX="0xfffffffffffffffffffffffffffffffffffffffffffffffe267ad6b9071c17330362ea374cbd1d5136432c91592e0c71"
+FINNEY_N512_HEX="0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffedd2794cdfcf7475fffe2f922d0c8587e7602d68aa9a8c11986d52c874fa9b077"
 
 (
     cd "$WORK_DIR"
+
+    echo "Synthesizing secp384k1 base field (word-by-word-montgomery, 6x64-bit limbs)..." >&2
+    ./fiat_crypto word-by-word-montgomery --lang Rust \
+        secp384k1_fe 64 '2^384 - 25454517' \
+        > out/secp384k1_fp_64.rs
+
+    echo "Synthesizing secp384k1 scalar field (word-by-word-montgomery, 6x64-bit limbs)..." >&2
+    ./fiat_crypto word-by-word-montgomery --lang Rust \
+        secp384k1_sc 64 "$SECP384K1_N_HEX" \
+        > out/secp384k1_fn_64.rs
+
+    echo "Synthesizing secp512k1 base field (word-by-word-montgomery, 8x64-bit limbs)..." >&2
+    ./fiat_crypto word-by-word-montgomery --lang Rust \
+        secp512k1_fe 64 '2^512 - 115401765' \
+        > out/secp512k1_fp_64.rs
+
+    echo "Synthesizing secp512k1 scalar field (word-by-word-montgomery, 8x64-bit limbs)..." >&2
+    ./fiat_crypto word-by-word-montgomery --lang Rust \
+        secp512k1_sc 64 "$SECP512K1_N_HEX" \
+        > out/secp512k1_fn_64.rs
+
+    echo "Synthesizing secp384k1 base field (dettman-multiplication, 7 limbs: 6x55 + 54 bits)..." >&2
+    ./fiat_crypto dettman-multiplication --lang Rust --inline \
+        secp384k1_dett 64 7 54 2 '2^384 - 25454517' \
+        > out/secp384k1_fp_dettman.rs
+
+    echo "Synthesizing secp384k1 base field (unsaturated-solinas helpers, 7 limbs)..." >&2
+    ./fiat_crypto unsaturated-solinas --lang Rust --inline \
+        secp384k1_sol 64 7 '2^384 - 25454517' \
+        carry add sub opp to_bytes from_bytes \
+        > out/secp384k1_fp_solinas.rs
+
+    echo "Synthesizing secp512k1 base field (dettman-multiplication, 9 limbs: 8x57 + 56 bits)..." >&2
+    ./fiat_crypto dettman-multiplication --lang Rust --inline \
+        secp512k1_dett 64 9 56 2 '2^512 - 115401765' \
+        > out/secp512k1_fp_dettman.rs
+
+    echo "Synthesizing secp512k1 base field (unsaturated-solinas helpers, 9 limbs)..." >&2
+    ./fiat_crypto unsaturated-solinas --lang Rust --inline \
+        secp512k1_sol 64 9 '2^512 - 115401765' \
+        carry add sub opp to_bytes from_bytes \
+        > out/secp512k1_fp_solinas.rs
 
     echo "Synthesizing Finney-384 base field (word-by-word-montgomery, 6x64-bit limbs)..." >&2
     ./fiat_crypto word-by-word-montgomery --lang Rust \
@@ -125,7 +169,7 @@ N512_HEX="0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffedd27
 
     echo "Synthesizing Finney-384 scalar field (word-by-word-montgomery, 6x64-bit limbs)..." >&2
     ./fiat_crypto word-by-word-montgomery --lang Rust \
-        finney384_sc 64 "$N384_HEX" \
+        finney384_sc 64 "$FINNEY_N384_HEX" \
         > out/fn384_64.rs
 
     echo "Synthesizing Finney-512 base field (word-by-word-montgomery, 8x64-bit limbs)..." >&2
@@ -135,7 +179,7 @@ N512_HEX="0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffedd27
 
     echo "Synthesizing Finney-512 scalar field (word-by-word-montgomery, 8x64-bit limbs)..." >&2
     ./fiat_crypto word-by-word-montgomery --lang Rust \
-        finney512_sc 64 "$N512_HEX" \
+        finney512_sc 64 "$FINNEY_N512_HEX" \
         > out/fn512_64.rs
 
     echo "Synthesizing Finney-384 base field (dettman-multiplication, 7 limbs: 6x55 + 54 bits)..." >&2
@@ -162,6 +206,14 @@ N512_HEX="0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffedd27
 )
 
 FILES=(
+    "secp384k1_fp_64.rs"
+    "secp384k1_fn_64.rs"
+    "secp512k1_fp_64.rs"
+    "secp512k1_fn_64.rs"
+    "secp384k1_fp_dettman.rs"
+    "secp384k1_fp_solinas.rs"
+    "secp512k1_fp_dettman.rs"
+    "secp512k1_fp_solinas.rs"
     "fp384_64.rs"
     "fn384_64.rs"
     "fp512_64.rs"

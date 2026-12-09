@@ -64,8 +64,10 @@ Every external document, paper, standard, or tool consulted during the design an
     - O. Reparaz, J. Balasch, and I. Verbauwhede, *"dude, is my code constant time?"*, Design, Automation & Test in Europe (DATE 2017), pp. 1697–1702 (`https://eprint.iacr.org/2016/1123`).
     - Arm Architecture Reference Manual for A-profile architecture, `FEAT_DIT` (`PSTATE.DIT` Data Independent Timing bit, ARMv8.4-A), disabling data-value-dependent execution fast-paths on zero operands.
 
-13. **Curve Parameter & 384-Bit Schnorr Scaling Comparison Documentation (`callebtc/secp384k1`)**:
-    - `callebtc/secp384k1` (`https://github.com/callebtc/secp384k1`, `README.md`, `doc/secp384k1_migration_plan.md`) and `roasbeef/finneycurves` (`docs/wiki/curves/smallest-c.md`, `docs/wiki/concepts/selection-rules.md`): consulted strictly for curve-parameter selection rule comparison (`c = 25,454,517, b = 10` vs `c = 225,114,369, b = 7`) and 384-bit BIP-340 / BIP-324 / BIP-327 scaling conventions (`docs/SCHNORR_DESIGN.md`, `docs/PROTOCOL_SPECS.md`). No C or Go arithmetic code was copied.
+13. **`secp384k1` & `secp512k1` Curve Parameter Specifications & Public C Headers (`callebtc/secp384k1`, `callebtc/libsecp512k1`)**:
+    - `callebtc/secp384k1` (`https://github.com/callebtc/secp384k1`, commit `5ec157929d09afa74906572a656eaaa05d9553a0`, 2026-12-06): `README.md`, `doc/secp384k1_migration_plan.md`, and public `include/secp384k1*.h` ABI declarations (used by the black-box external test runner `scripts/crosscheck-c.sh`).
+    - `callebtc/libsecp512k1` (`https://github.com/callebtc/libsecp512k1`, commit `640118faa3d8931f16cd09d5de92882bbd5c8466`, 2026-12-08): `README.md`, `doc/secp512k1_migration_plan.md`, and public `include/secp512k1*.h` ABI declarations (used by `scripts/crosscheck-c.sh`).
+    - `roasbeef/finneycurves` (`docs/wiki/curves/smallest-c.md`, `docs/wiki/concepts/selection-rules.md`): consulted strictly for curve-parameter selection rule comparison (`c = 25,454,517, b = 10` / `c = 115,401,765, b = 3` vs `b = 7`) and BIP-340 / BIP-324 / BIP-327 domain-separation tags. No C or Go implementation source in `src/` was read or ported.
 
 14. **Taproot Key Tweaking, ElligatorSwift & MuSig2 Protocol Specifications**:
     - P. Wuille, J. Nick, and A. Towns, *"BIP-341: Taproot: SegWit version 1 spending rules,"* 2020 (`https://bips.dev/341/`, x-only public/secret key tweaking semantics).
@@ -79,3 +81,7 @@ Every external document, paper, standard, or tool consulted during the design an
 16. **Constant-Time Checking with Valgrind Memcheck**:
     - A. Langley, *"ctgrind: checking that functions are constant time with Valgrind,"* 2010 (`https://www.imperialviolet.org/2010/04/01/ctgrind.html`): the origin of marking secrets as undefined memory.
     - Valgrind `valgrind.h` and `memcheck.h`: the client-request encoding for `x86_64` and `aarch64` Linux and the request numbers (`RUNNING_ON_VALGRIND`, `COUNT_ERRORS`, `MAKE_MEM_UNDEFINED`, `MAKE_MEM_DEFINED`), reimplemented in `ctgrind/src/main.rs` so that the check needs neither the Valgrind headers nor a C compiler.
+
+17. **SafeCurves Criteria & Bitcoin Cryptographic-Upgrade Discussions**:
+    - D. J. Bernstein and T. Lange, *"SafeCurves: choosing safe curves for elliptic-curve cryptography,"* `https://safecurves.cr.yp.to/` (all 11 ECDLP & ECC implementation-safety criteria evaluated in `docs/SAFECURVES_AND_ECOSYSTEM.md`).
+    - A. Poinsot et al., *"Design for a Bitcoin cryptography upgrade,"* Delving Bitcoin topic #3338 (`https://delvingbitcoin.org/t/design-for-a-bitcoin-cryptography-upgrade/3338`, Nov–Dec 2026: `SHRINCS` + `NIST P-521` + `secp256k1` hybrid architecture surveyed in `docs/SAFECURVES_AND_ECOSYSTEM.md`).

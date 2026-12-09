@@ -1,5 +1,6 @@
-"""Replay six published, valid Finney MuSig2 transcripts through Bitcoin's BIP327 reference.
+"""Replay twelve published, valid MuSig2 transcripts through Bitcoin's BIP327 reference.
 
+Covers both default curves (secp384k1, secp512k1) and Finney curves (finney384, finney512).
 Usage: python3 verification/musig_reference.py PATH_TO_REFERENCE_PY
 The fixture generator is deliberately public. This adapter is for tests only.
 """
@@ -13,12 +14,25 @@ import types
 from pathlib import Path
 
 REFERENCE_SHA256 = "1167993fe159c39c004f74d9046e931ae700a2ce9203c4cf58a51a000c1294e8"
-TEST_SEEDS = {384: 0x3840_B340_2026_0011, 512: 0x5120_B340_2026_0022}
+CURVES = (
+    ("secp384k1", 384, 0x3840_CA11_2026_0033),
+    ("secp512k1", 512, 0x5120_CA11_2026_0044),
+    ("finney384", 384, 0x3840_B340_2026_0011),
+    ("finney512", 512, 0x5120_B340_2026_0022),
+)
 
 
-def reference(source, bits, params):
+def reference(source, bits, params, tags):
     size = bits // 8
-    widths = {32: size, 33: size + 1, 64: 2 * size, 66: 2 * (size + 1), 97: 3 * size + 1, 256: bits}
+    widths = {
+        7: int(params["b"], 16),
+        32: size,
+        33: size + 1,
+        64: 2 * size,
+        66: 2 * (size + 1),
+        97: 3 * size + 1,
+        256: bits,
+    }
 
     class Widths(ast.NodeTransformer):
         def visit_Constant(self, node):
@@ -28,7 +42,7 @@ def reference(source, bits, params):
 
     source = source.split("# The following code is only used for testing.")[0]
     tree = Widths().visit(ast.parse(source))
-    implementation = types.ModuleType("finney_bip327")
+    implementation = types.ModuleType("adapted_bip327")
     # The entry point checks the exact upstream file digest before parsing it.
     exec(compile(tree, "adapted_bip327", "exec"), implementation.__dict__)  # noqa: S102
     implementation.p, implementation.n = (int(params[k], 16) for k in ("p", "n"))
@@ -36,29 +50,31 @@ def reference(source, bits, params):
     # Cache only within this offline replay of already-published test material.
     implementation.point_mul = functools.lru_cache(maxsize=256)(implementation.point_mul)
     digest = {384: hashlib.sha384, 512: hashlib.sha512}[bits]
-    curve = f"secp{bits}k1/"
+    tag_map = {
+        "BIP0340/challenge": tags["schnorr_challenge_tag"],
+        "KeyAgg list": tags["musig2_keyagg_list_tag_draft"],
+        "KeyAgg coefficient": tags["musig2_keyagg_coeff_tag_draft"],
+        "MuSig/aux": tags["musig2_aux_tag_draft"],
+        "MuSig/nonce": tags["musig2_nonce_tag_draft"],
+        "MuSig/deterministic/nonce": tags["musig2_det_nonce_tag_draft"],
+        "MuSig/noncecoef": tags["musig2_noncecoef_tag_draft"],
+    }
 
     def tagged_hash(tag, payload):
-        if tag == "BIP0340/challenge":
-            label = curve + "challenge"
-        elif tag in ("KeyAgg list", "KeyAgg coefficient"):
-            label = curve + "MuSig2/" + tag
-        elif tag.startswith("MuSig/"):
-            label = curve + "MuSig2/" + tag[len("MuSig/") :]
-        else:
+        if tag not in tag_map:
             raise ValueError(f"unrecognized reference tag {tag}")
-        tagged = digest(label.encode()).digest()
+        tagged = digest(tag_map[tag].encode()).digest()
         return digest(tagged + tagged + payload).digest()
 
     implementation.tagged_hash = tagged_hash
     return implementation
 
 
-def fixture_randomness(bits, vectors):
+def fixture_randomness(bits, seed, vectors):
     # Recreate SplitMix64 from examples/gen_vectors.rs and find the end of
     # the final published EllSwift auxiliary input immediately preceding MuSig2.
     mask = (1 << 64) - 1
-    state = TEST_SEEDS[bits]
+    state = seed
     data = bytearray()
     for _ in range(8192):
         state = (state + 0x9E3779B97F4A7C15) & mask
@@ -72,12 +88,12 @@ def fixture_randomness(bits, vectors):
     return iter(bytes(data[i : i + width]) for i in range(start, start + 7 * width, width))
 
 
-def replay(root, source, bits):
+def replay(root, source, curve, bits, seed):
     folder = root / "vectors"
-    params = json.loads((folder / f"finney{bits}_v1.json").read_text())["parameters"]
-    v = json.loads((folder / f"finney{bits}_protocols_v1.json").read_text())
-    r = reference(source, bits, params)
-    randomness = fixture_randomness(bits, v)
+    params = json.loads((folder / f"{curve}_v1.json").read_text())["parameters"]
+    v = json.loads((folder / f"{curve}_protocols_v1.json").read_text())
+    r = reference(source, bits, params, v["domain_tags_and_status"])
+    randomness = fixture_randomness(bits, seed, v)
     key_inputs = [bytes.fromhex(v["schnorr_sign_verify"][i]["sk"]) for i in (0, 2, 8)]
     rows = v["musig2"]
     assert len(rows) == 3
@@ -105,6 +121,8 @@ def replay(root, source, bits):
                 keys[1], r.nonce_agg(pubs), pks, tweaks, modes, msg, next(randomness)
             )
             pubs.append(pub)
+        if "pubnonces" in row:
+            assert [p.hex() for p in pubs] == row["pubnonces"]
         agg = r.nonce_agg(pubs)
         assert agg.hex() == row["aggnonce"]
         ctx = r.SessionContext(agg, pks, tweaks, modes, msg)
@@ -116,7 +134,7 @@ def replay(root, source, bits):
             assert r.partial_sig_verify_internal(ps, pubnonce, pk, ctx)
         assert r.partial_sig_agg(partials, ctx).hex() == row["agg_sig"]
         print(
-            f"Finney-{bits} {row['label']}: aggregate key, nonce, "
+            f"{v['curve']} {row['label']}: aggregate key, nonce, "
             f"{len(partials)} verified partials and final signature matched",
             flush=True,
         )
@@ -130,5 +148,5 @@ if __name__ == "__main__":
     data = Path(sys.argv[1]).read_bytes()
     if hashlib.sha256(data).hexdigest() != REFERENCE_SHA256:
         raise SystemExit("Unexpected reference.py checksum.")
-    for width in TEST_SEEDS:
-        replay(checkout, data.decode(), width)
+    for curve, bits, seed in CURVES:
+        replay(checkout, data.decode(), curve, bits, seed)
