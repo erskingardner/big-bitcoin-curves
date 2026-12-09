@@ -109,6 +109,30 @@ jobs:
           RUSTFLAGS='--cfg finneycurves_backend="solinas"' cargo check --locked --target thumbv7em-none-eabihf
           RUSTFLAGS='--cfg finneycurves_backend="solinas"' cargo check --locked --target wasm32-unknown-unknown
 
+  wasm-tests:
+    name: 32-bit Wasm tests and vectors (${{ matrix.backend }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        backend: [default, solinas]
+    env:
+      RUSTFLAGS: ${{ matrix.backend == 'solinas' && '--cfg finneycurves_backend="solinas"' || '' }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: "1.100"
+          targets: wasm32-wasip1
+      - uses: bytecodealliance/actions/wasmtime/setup@9152e710e9f7182e4c29ad218e4f335a7b203613 # v1
+        with:
+          version: "48.0.11"
+      - name: Run unit tests, integration tests and vector checks in Wasmtime
+        run: |
+          export CARGO_TARGET_WASM32_WASIP1_RUNNER="wasmtime run --dir $PWD/vectors"
+          cargo test --locked --release --target wasm32-wasip1 --lib --test suite -- --test-threads=1
+          cargo run --locked --release --target wasm32-wasip1 --example gen_vectors -- --check
+
   test:
     name: Test (${{ matrix.os }}, ${{ matrix.backend }})
     runs-on: ${{ matrix.os }}

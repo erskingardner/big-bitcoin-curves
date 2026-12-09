@@ -123,7 +123,7 @@ RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo clippy --all-targets -- -D w
 cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
 cargo clippy --manifest-path ctgrind/Cargo.toml --all-targets -- -D warnings
 
-# 2. Run all 133 tests (Baillie-PSW parameters, exhaustive small curves, GLV certificates,
+# 2. Run the full suite (Baillie-PSW parameters, exhaustive small curves, GLV certificates,
 #    three-way field cross-checks, Schnorr/Taproot/ECDH/EllSwift/MuSig2, and 428 JSON vectors):
 #    first in the dev profile, which keeps overflow checks and debug assertions, then optimized
 #    on the default backend (`solinas` on 64-bit targets), on `bigint` and on `fiat`
@@ -131,7 +131,7 @@ cargo nextest run
 cargo nextest run --release
 RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo nextest run --release
 RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo nextest run --release
-#    and the 118 tests of the core arithmetic with every protocol module switched off
+#    and the core arithmetic tests with every protocol module switched off
 cargo nextest run --release --no-default-features
 
 # 3. Verify committed fiat-crypto files match fresh v0.1.6 synthesis
@@ -164,7 +164,7 @@ python3 scripts/check-lockfiles.py
 cargo bench --bench curves
 ```
 
-CI ([`ci.yml`](.github/workflows/ci.yml)) runs steps 1 to 8 on every pull request, with the tests and the timing check on Linux and macOS for each backend. A weekly soak run ([`soak.yml`](.github/workflows/soak.yml)) repeats the fuzzing for 30 minutes per target and the timing check at a larger sample size.
+CI runs steps 1 to 8 on every pull request, with native tests and timing checks on Linux and macOS. It also executes the unit and integration suites and reproduces all four vector files as 32-bit WebAssembly under Wasmtime on the default and Solinas backends. The parameter job replays the certificates and Lean proofs. A weekly soak repeats fuzzing for 30 minutes per target and increases the timing sample size. [CI](.github/workflows/ci.yml) · [Soak](.github/workflows/soak.yml)
 
 ---
 

@@ -247,6 +247,8 @@ mod tests {
     // others in every run, regardless of which one `FieldElement` currently is.
     mod cross_backend {
         use super::*;
+        #[cfg(not(target_pointer_width = "64"))]
+        use crypto_bigint::modular::ConstMontyParams as _;
 
         primefield::monty_field_element! {
             name: BigintFe,
