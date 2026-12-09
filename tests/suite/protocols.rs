@@ -353,7 +353,10 @@ macro_rules! impl_protocol_suite {
                         vk1.verify(b"negated-R attack", &sig_odd_r).is_err(),
                         "verifier must reject signature for odd-y nonce point -R"
                     );
-                    let bad_batch = [BatchItem::new(*vk1, b"negated-R attack", sig_odd_r)];
+                    let bad_batch = [
+                        batch[0],
+                        BatchItem::new(*vk1, b"negated-R attack", sig_odd_r),
+                    ];
                     assert!(verify_batch(&bad_batch, &seed).is_err());
                     break;
                 }
@@ -443,8 +446,10 @@ macro_rules! impl_protocol_suite {
             assert!(!kdf_ran, "the KDF must not run for an invalid peer key");
 
             // Custom callback receives (x, y)
-            let custom_x = $m::ecdh::diffie_hellman_custom(&a, &pk_b, |x, _y| *x).unwrap();
+            let (custom_x, custom_y) =
+                $m::ecdh::diffie_hellman_custom(&a, &pk_b, |x, y| (*x, *y)).unwrap();
             assert_eq!(custom_x.as_slice(), pt_ab.x().as_slice());
+            assert_eq!(custom_y.as_slice(), pt_ab.y().as_slice());
         }
 
         #[test]
@@ -633,8 +638,26 @@ macro_rules! impl_protocol_suite {
             let final_sig = session.partial_sig_agg(&[psig1, psig2, psig3]).unwrap();
             agg_vk.verify(msg, &final_sig).unwrap();
 
-            // 2. Duplicate participant keys [pk1, pk1] (second_key == [0; comp_len] edge case)
-            //    + stateless `deterministic_sign` for signer 2!
+            // With no second distinct key, the repeated key gets its hash coefficient.
+            let same = [pk1, pk1];
+            let mut list_hash =
+                $m::schnorr::tagged_hash_new($m::musig2::KEYAGG_LIST_TAG_DRAFT.as_bytes());
+            list_hash.update(pk1);
+            list_hash.update(pk1);
+            let mut coeff_hash =
+                $m::schnorr::tagged_hash_new($m::musig2::KEYAGG_COEFF_TAG_DRAFT.as_bytes());
+            coeff_hash.update(list_hash.finalize());
+            coeff_hash.update(pk1);
+            let digest: $m::FieldBytes = coeff_hash.finalize();
+            assert_eq!(
+                KeyAggContext::new(&same)
+                    .unwrap()
+                    .key_agg_coeff(&pk1, &same)
+                    .unwrap(),
+                <$m::Scalar as Reduce<$m::FieldBytes>>::reduce(&digest)
+            );
+
+            // A distinct final signer follows the duplicated first key.
             let dup_pks = [pk1, pk1, pk2];
             let dup_keyagg = KeyAggContext::new(&dup_pks).unwrap();
             let (s1_a, p1_a) =

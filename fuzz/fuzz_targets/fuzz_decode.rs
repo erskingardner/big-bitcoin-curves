@@ -19,7 +19,7 @@ use finneycurves::{
     elliptic_curve::{
         ff::PrimeField,
         point::AffineCoordinates,
-        sec1::{FromSec1Point, Sec1Point, ToCompactSec1Point, ToSec1Point},
+        sec1::{FromSec1Point, Sec1Point, ToSec1Point},
     },
     finney384, finney512,
 };
@@ -33,6 +33,7 @@ macro_rules! check_sec1 {
         {
             if sec1.is_identity() {
                 assert!(bool::from(pt.is_identity()));
+                assert_eq!($m::encode_compact(&pt), None);
                 assert_eq!(pt.to_sec1_point(false), sec1);
                 assert_eq!(pt.to_sec1_point(true), sec1);
             } else {
@@ -47,7 +48,7 @@ macro_rules! check_sec1 {
                     // ordinary encoders would emit a different (compressed or uncompressed)
                     // string, which is why this case needs its own law.
                     assert!(y.to_bytes().as_slice() < (-y).to_bytes().as_slice());
-                    assert_eq!(pt.to_compact_encoded_point().into_option(), Some(sec1));
+                    assert_eq!($m::encode_compact(&pt), Some(sec1));
                 } else {
                     assert_eq!(pt.to_sec1_point(sec1.is_compressed()), sec1);
                 }

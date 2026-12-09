@@ -68,6 +68,11 @@
 //! encodings there. Do not use them where an encoding has to be unique (identifiers,
 //! deduplication, anything hashed or signed); the accepted set is pinned by tests.
 //!
+//! Use each curve's `encode_compact` for compact SEC 1 output and `lincomb` for a
+//! possibly empty sum. The underlying `primeorder` 0.14.0 compact trait can return
+//! `0x05 || 0` for the identity, and its optimized constant-time `lincomb` debug-asserts
+//! on an empty input. The Finney functions handle those cases before delegating.
+//!
 //! # Security Notice
 //!
 //! - **Experimental parameters:** Neither Finney-384 nor Finney-512 is a

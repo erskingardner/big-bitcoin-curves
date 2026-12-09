@@ -360,6 +360,24 @@ fn check_glv512_scalar(
 }
 
 #[test]
+fn linear_combination_accepts_empty_arrays_and_slices() {
+    macro_rules! check {
+        ($curve:ident) => {{
+            use finneycurves::$curve::{ProjectivePoint, Scalar, lincomb};
+            let empty: [(ProjectivePoint, Scalar); 0] = [];
+            assert_eq!(lincomb(&empty), ProjectivePoint::IDENTITY);
+            assert_eq!(lincomb(empty.as_slice()), ProjectivePoint::IDENTITY);
+            let g = ProjectivePoint::GENERATOR;
+            let terms = [(g, Scalar::from_u64(2)), (-g, Scalar::ONE)];
+            assert_eq!(lincomb(&terms), g);
+            assert_eq!(lincomb(terms.as_slice()), g);
+        }};
+    }
+    check!(finney384);
+    check!(finney512);
+}
+
+#[test]
 fn verify_glv_basis_and_edge_scalar_bounds_and_mul_agreement() {
     // 1. Finney-384
     {
@@ -816,6 +834,17 @@ macro_rules! sec1_acceptance_test {
             assert_eq!(encodings_of(-compact, &parse_key), 2);
             assert_eq!(encodings_of(g, &parse_strict), 1);
             assert_eq!(encodings_of(-g, &parse_strict), 1);
+            assert_eq!(
+                finneycurves::$m::encode_compact(&AffinePoint::IDENTITY),
+                None
+            );
+            assert_eq!(finneycurves::$m::encode_compact(&-compact), None);
+            assert_eq!(
+                finneycurves::$m::encode_compact(&compact)
+                    .unwrap()
+                    .as_bytes(),
+                cat(0x05, &[x])
+            );
         }
     };
 }

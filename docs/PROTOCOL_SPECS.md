@@ -60,7 +60,7 @@ Let `L = 48` (`H = SHA-384`) for **Finney-384** and `L = 64` (`H = SHA-512`) for
    - Parse `0 <= r < p` and `0 <= s < n` (`s == 0` is permitted per BIP-340 and `roasbeef/finneycurves`).
    - Compute `e = TaggedHash("<curve>/challenge", r[L] || pk_x[L] || msg) mod n`.
    - Evaluate `R_jac = (−e) · P_even + s · G` directly in Jacobian coordinates (`VartimeJac`: 4-stream GLV + width-5 w-NAF + Strauss).
-   - Reject immediately if `R_jac.infinity` or **`R_jac.X != r · R_jac.Z²`** (**zero final field inversions on invalid signatures**).
+   - Reject infinity or a mismatched x-coordinate (`R_jac.X != r · R_jac.Z²`) without a final field inversion.
    - Only when `X` matches, invert `R_jac.Z` once (`invert_vartime_fast`) and require `(R_jac.Y · Z⁻³) mod 2 == 0`.
 4. **Taproot x-only tweaking (`tweak_add`, `check_tweaked`):**
    - Given internal x-only public key `P` (lifted to even `y`) and canonical tweak scalar `t ∈ [0, n − 1]`, compute `Q = P + t · G` (rejecting `Q == O`). Returns `(VerifyingKey(Q.x), q_had_odd_y)`.
