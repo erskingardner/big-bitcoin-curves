@@ -38,7 +38,7 @@ primefield::monty_field_params! {
     uint: U512,
     byte_order: primefield::ByteOrder::BigEndian,
     multiplicative_generator: 5,
-    doc: "Montgomery parameters for the Finney-512 base-field prime `p = 2^512 - 314,258,493`."
+    doc: "Montgomery parameters for the Finney-512 base field. The declared multiplicative generator 5 passes the known prime-factor checks for p − 1. Its full order remains unproved."
 }
 
 cfg_field_solinas! {

@@ -8,7 +8,7 @@ The limb-level field arithmetic under `src/fiat/` is synthesized by [`mit-plv/fi
 
 That statement covers exactly the functions in `src/fiat/`. It does not extend to anything built on top of them:
 
-| Covered by the `fiat-crypto` proofs | Not covered (tests, differential fuzzing, cross-implementation vectors) |
+| Covered by the `fiat-crypto` proofs | Additional verification obligations |
 |---|---|
 | `solinas` backend: base-field `mul`, `square`, `carry`, `add`, `sub`, `opp`, `to_bytes`, `from_bytes` | The wrapper in `src/field_solinas.rs`: the argument that every call meets the input bounds (below), the zero test, equality, parity, canonical-decoding check |
 | `fiat` backend: base- and scalar-field Montgomery `mul`, `square`, `add`, `sub`, `opp`, `to_montgomery`, `from_montgomery`, `nonzero`, `selectznz`, `to_bytes`, `from_bytes`, one `divstep` | The inversion loop around `divstep`, the addition chains for inversion and square roots (`src/pow_chain.rs`), `reduce_bytes` |
@@ -59,7 +59,7 @@ Each generator states its own bounds. The wrapper (`src/field_solinas.rs`) keeps
 - The Dettman output is also inside the Dettman input bounds, so the addition chains for inversion and square roots chain `mul` / `square` without carrying in between and carry once at the end.
 - `add`, `sub` and `opp` take `tight` inputs and return `loose` outputs, which are carried immediately; no lazy (uncarried) additions are used.
 
-These containments are read off the generated headers; they are argued in comments, not proved in Coq, and are exercised by `long_operation_chains_stay_tight_and_agree`, which asserts the tight bounds after every step of long random operation sequences.
+The [Lean replay](../verification/README.md) reads the actual intervals from the generated headers and checks these containments for every limb on both curves. The Rust test `long_operation_chains_stay_tight_and_agree` also checks the stored tight invariant after sequences of real operations.
 
 **A stored element is tight but not canonical.** The tight bounds admit values slightly above `p`, so the residue `0` can be stored either as all-zero limbs or as the limbs of `p`. (`p` has exactly one tight representation, because none of its digits in this radix is zero; `modulus_has_no_zero_digit` checks that.) Equality is therefore "the difference is zero", the zero test accepts both representations of zero, and encoding always goes through the canonicalizing `to_bytes`. `assert_zero_test_exact` compares the zero test with the canonical encoding on every value the cross-backend tests produce.
 

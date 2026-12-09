@@ -23,6 +23,35 @@ env:
 # selection logic itself is exercised; `bigint` and `fiat` are selected explicitly.
 
 jobs:
+  parameter-proofs:
+    name: Parameter certificates, Lean theorems and arithmetic bounds
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/checkout@v7
+        with:
+          repository: roasbeef/finneycurves
+          ref: 41a059df945280752bc9578a394bfcdfa5e3d534
+          path: parameter-reference
+          persist-credentials: false
+      - name: Install PARI/GP and the Lean toolchain manager
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y --no-install-recommends pari-gp elan
+      - name: Fetch compiled dependencies for the pinned mathlib
+        working-directory: parameter-reference/lean
+        run: >
+          lake exe cache get Mathlib.Tactic
+          Mathlib.AlgebraicGeometry.EllipticCurve.Affine.Point
+          Mathlib.NumberTheory.LucasPrimality
+          Mathlib.NumberTheory.LegendreSymbol.QuadraticChar.Basic
+          Mathlib.NumberTheory.LegendreSymbol.ZModChar
+      - name: Replay certificates, build upstream proofs and check Rust arithmetic bounds
+        run: |
+          python3 verification/parameters.py --lean-checkout parameter-reference
+          python3 -B verification/arithmetic.py parameter-reference
+
   lint-and-targets:
     name: Format, Clippy, Docs & Bare-Metal Targets
     runs-on: ubuntu-latest
@@ -181,6 +210,12 @@ jobs:
         run: ./scripts/regen-fiat.sh --check
       - name: Verify all 428 core & protocol v1 test vectors against roasbeef/finneycurves (Go)
         run: ./scripts/crosscheck-go.sh
+      - name: Verify MuSig2 intermediate values with the pinned BIP-327 reference
+        run: |
+          curl --fail --silent --show-error --location --retry 3 \
+            https://raw.githubusercontent.com/bitcoin/bips/0eb2775bd8fffe05fabc61a6a263db0f9f503a1a/bip-0327/reference.py \
+            --output "$RUNNER_TEMP/bip327.py"
+          python3 verification/musig_reference.py "$RUNNER_TEMP/bip327.py"
 
   supply-chain:
     name: Supply-Chain Hygiene (cargo-deny & cargo-vet)

@@ -33,8 +33,9 @@
 //! the argument that every call meets the input bounds), the zero test and equality, the
 //! addition chains for inversion and square roots, the `bigint` backend, the scalar field
 //! outside `fiat`, point arithmetic, scalar multiplication, encodings, or any protocol.
-//! Those rest on tests, differential fuzzing against an arbitrary-precision oracle and
-//! cross-implementation vectors; see `docs/PROVENANCE.md`.
+//! Separate Lean checks cover the Rust GLV split's arithmetic model and the limb bounds
+//! between Solinas operations. The crate also uses differential testing and independent
+//! protocol vectors. See `verification/README.md` and `docs/PROVENANCE.md`.
 //!
 //! # Scalar multiplication
 //!

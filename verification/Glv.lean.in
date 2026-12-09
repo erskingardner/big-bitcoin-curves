@@ -1,0 +1,132 @@
+module
+public import Mathlib.Data.Int.ModEq
+public import Mathlib.Tactic.Linarith
+public import Mathlib.Tactic.Ring
+
+public section
+namespace Finney$WIDTH
+
+def roundHigh (x : ℤ) : ℤ :=
+  let hi := x / $WORD
+  hi / $QDIV + (hi / $BITDIV) % 2
+
+-- x is the unsigned interpretation of the complete widening product.
+theorem round_high (x : ℤ) (hx₀ : 0 ≤ x) (hx : x < $WIDE) :
+    roundHigh x = (x + $HALF) / $SCALE ∧
+    0 ≤ roundHigh x ∧ roundHigh x < $ORDER ∧ roundHigh x < $WORD := by
+  dsimp [roundHigh]
+  omega
+
+-- These error intervals are consequences of the actual half-up integer divisions.
+-- Eliminating the rounding errors gives strict bounds for every canonical scalar.
+theorem split_bounds (k c₁ c₂ : ℤ) (hk : 0 ≤ k) (hn : k < $ORDER)
+    (h₁ : c₁ = (k * $G1 + $HALF) / $SCALE)
+    (h₂ : c₂ = (k * $G2 + $HALF) / $SCALE) :
+    |k - c₁ * $A1 - c₂ * $A2| < $BOUND ∧
+    |-(c₁ * ($B1) + c₂ * $B2)| < $BOUND := by
+  have e₁ : -$HALF < $SCALE * c₁ - k * $G1 ∧ $SCALE * c₁ - k * $G1 ≤ $HALF := by omega
+  have e₂ : -$HALF < $SCALE * c₂ - k * $G2 ∧ $SCALE * c₂ - k * $G2 ≤ $HALF := by omega
+  constructor <;> apply abs_lt.mpr <;> constructor <;>
+    linarith only [hk, hn, e₁.1, e₁.2, e₂.1, e₂.2]
+
+-- The two modular expressions use exactly the three negated constants in Rust.
+theorem residues (k c₁ c₂ : ℤ) :
+    let r₂ := c₁ * $MB1 + c₂ * $MB2
+    let x := k - c₁ * $A1 - c₂ * $A2
+    let y := -(c₁ * ($B1) + c₂ * $B2)
+    r₂ ≡ y [ZMOD $ORDER] ∧ (k + r₂ * $ML) ≡ x [ZMOD $ORDER] ∧
+      x + $LAMBDA * y ≡ k [ZMOD $ORDER] := by
+  dsimp
+  refine ⟨Int.modEq_iff_dvd.mpr ⟨-c₂, ?_⟩,
+          Int.modEq_iff_dvd.mpr ⟨c₁ * ($RX1) + c₂ * ($RX2), ?_⟩,
+          Int.modEq_iff_dvd.mpr ⟨c₁ * ($K1) + c₂ * ($K2), ?_⟩⟩ <;> ring
+
+-- The canonical residue's upper-half test recovers the sign and magnitude.
+theorem centered (x : ℤ) (bound : |x| < $BOUND) :
+    let r := x % $ORDER
+    (r > $HALFN ↔ x < 0) ∧ (if r > $HALFN then $ORDER - r else r) = |x| := by
+  obtain ⟨lo, hi⟩ := abs_lt.mp bound
+  dsimp
+  by_cases hx : x < 0
+  · rw [abs_of_neg hx]
+    have hr : x % $ORDER = x + $ORDER := by omega
+    rw [hr]
+    split <;> omega
+  · rw [abs_of_nonneg (by omega : 0 ≤ x)]
+    have hr : x % $ORDER = x := by omega
+    rw [hr]
+    split <;> omega
+
+def signed (r : ℤ) := if r > $HALFN then r - $ORDER else r
+
+theorem recover (x : ℤ) (h : |x| < $BOUND) : signed (x % $ORDER) = x := by
+  obtain ⟨lo, hi⟩ := abs_lt.mp h
+  unfold signed
+  by_cases hx : x < 0
+  · have hr : x % $ORDER = x + $ORDER := by omega
+    rw [hr]
+    split <;> omega
+  · have hr : x % $ORDER = x := by omega
+    rw [hr]
+    split <;> omega
+
+-- Compose the two wide multiplications, modular scalar operations and centering.
+theorem decomposition (k : ℤ) (hk : 0 ≤ k) (hn : k < $ORDER) :
+    let c₁ := roundHigh (k * $G1)
+    let c₂ := roundHigh (k * $G2)
+    let r₂ := (c₁ * $MB1 + c₂ * $MB2) % $ORDER
+    let r₁ := (k + r₂ * $ML) % $ORDER
+    |signed r₁| < $BOUND ∧ |signed r₂| < $BOUND ∧
+      signed r₁ + $LAMBDA * signed r₂ ≡ k [ZMOD $ORDER] := by
+  let c₁ := roundHigh (k * $G1)
+  let c₂ := roundHigh (k * $G2)
+  have h₁ := (round_high (k * $G1) (by omega) (by omega)).1
+  have h₂ := (round_high (k * $G2) (by omega) (by omega)).1
+  let x := k - c₁ * $A1 - c₂ * $A2
+  let y := -(c₁ * ($B1) + c₂ * $B2)
+  let raw := c₁ * $MB1 + c₂ * $MB2
+  obtain ⟨bx, by'⟩ := split_bounds k c₁ c₂ hk hn h₁ h₂
+  obtain ⟨hy, hx, hr⟩ := residues k c₁ c₂
+  have reduce : raw % $ORDER ≡ raw [ZMOD $ORDER] := Int.emod_emod _ _
+  have rx : (k + raw % $ORDER * $ML) % $ORDER = x % $ORDER :=
+    ((reduce.mul_right $ML).add_left k).trans hx
+  have ry : raw % $ORDER = y % $ORDER := hy
+  change |signed ((k + raw % $ORDER * $ML) % $ORDER)| < $BOUND ∧
+    |signed (raw % $ORDER)| < $BOUND ∧
+    signed ((k + raw % $ORDER * $ML) % $ORDER) + $LAMBDA * signed (raw % $ORDER) ≡ k [ZMOD $ORDER]
+  rw [rx, ry, recover x bx, recover y by']
+  exact ⟨bx, by', hr⟩
+
+def digitsValue : List ℤ → ℤ
+  | [] => 0
+  | d :: ds => d + 16 * digitsValue ds
+
+def recodedValue : List ℤ → ℤ → ℤ
+  | [], carry => carry
+  | d :: ds, carry =>
+    let next := (d + carry + 8) / 16
+    (d + carry - 16 * next) + 16 * recodedValue ds next
+
+theorem radix16_value (digits : List ℤ) (carry : ℤ) :
+    recodedValue digits carry = digitsValue digits + carry := by
+  induction digits generalizing carry with
+  | nil => simp [recodedValue, digitsValue]
+  | cons d ds ih =>
+    simp only [recodedValue, digitsValue, ih]
+    ring
+
+-- A zero nibble above the half-width magnitude absorbs the final incoming
+-- carry. Every further zero nibble remains zero.
+theorem radix16_digits (digit carry : ℤ) (hd : 0 ≤ digit ∧ digit < 16)
+    (hc : carry = 0 ∨ carry = 1) :
+    let next := (digit + carry + 8) / 16
+    let d := digit + carry - 16 * next
+    (-8 ≤ d ∧ d < 8) ∧ (next = 0 ∨ next = 1) ∧ (digit = 0 → next = 0 ∧ d = carry) := by
+  dsimp
+  omega
+
+theorem half_width_tail (m : ℕ) (hm : m < $BOUND) : m / 16 ^ $DIGITS = 0 := by
+  change m / $BOUND = 0
+  omega
+
+end Finney$WIDTH

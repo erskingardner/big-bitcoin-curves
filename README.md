@@ -186,6 +186,7 @@ CI ([`ci.yml`](.github/workflows/ci.yml)) runs steps 1 to 8 on every pull reques
 - [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — Criterion tables for all three backends, the before/after comparison, batch verification, and the headroom not taken.
 - [`docs/SCHNORR_DESIGN.md`](docs/SCHNORR_DESIGN.md) — Phase 2 Schnorr signature ecosystem survey, subtle implementation traps, and recommended Rust architecture.
 - [`docs/REFERENCES.md`](docs/REFERENCES.md) — Complete bibliography of papers, standards, tools, and repositories consulted.
+- [Verification evidence and replay instructions](verification/README.md) cover the parameter certificates, pinned Lean parameter proofs, Rust GLV schedule, Solinas limb bounds, and BIP-327 transcript checks.
 
 ## License
 
