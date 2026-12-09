@@ -76,9 +76,14 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.backend }}
-      - name: Empirical timing check (dudect) at a large sample size
+      # A gate on macOS and a report on `ubuntu-latest`, as in `ci.yml` and for the same reason:
+      # there the result depends on which CPU model of the mix the job lands on
+      # (docs/CONSTANT_TIME.md, section 4, "x86-64 runners"). The CPU model is printed first:
+      # it is the first thing to know about a result here.
+      - name: Empirical timing check (dudect, ${{ matrix.os == 'ubuntu-latest' && 'report only' || 'strict' }}) at a large sample size
         env:
           DUDECT_SCALE: ${{ inputs.dudect_scale || '25' }}
-        run: >
-          cargo run --locked --release --example ct_dudect --
-          --enable-dit --scale "$DUDECT_SCALE" --strict --retries 2
+        run: |
+          grep -m1 'model name' /proc/cpuinfo 2>/dev/null || sysctl -n machdep.cpu.brand_string || true
+          cargo run --locked --release --example ct_dudect -- \
+            --enable-dit --scale "$DUDECT_SCALE" --retries 2 ${{ matrix.os != 'ubuntu-latest' && '--strict' || '' }}

@@ -169,8 +169,22 @@ jobs:
       # Timing measurement on a shared runner is noisy: a check fails only if it exceeds the
       # threshold in all three measurements (the second and third use fresh inputs and two and
       # four times the samples). The deterministic gate is the `constant-time` job below.
-      - name: Empirical timing check (dudect, strict, re-measured on outliers)
-        run: cargo run --locked --release --example ct_dudect -- --enable-dit --scale 4 --strict --retries 2
+      #
+      # The result also depends on the runner's CPU. The macOS runners have been one model with
+      # data-independent timing switched on, and there the step is a gate (`--strict`).
+      # `ubuntu-latest` is a mix of x86-64 models, and on its AMD Zen 3 and Zen 4 machines
+      # branch-free code measures as data-dependent in some checks; which checks, and on which
+      # backend, has differed between measurements (docs/CONSTANT_TIME.md, section 4, "x86-64
+      # runners"). A job that passes or fails by machine says nothing about the change under
+      # test, so `--strict` is left out there: checks over the threshold are printed as `WARN`
+      # and the step passes. A positive control that does not leak fails the step on either
+      # system. The CPU model is printed first, because it is the first thing to know about a
+      # result here.
+      - name: Empirical timing check (dudect, ${{ matrix.os == 'ubuntu-latest' && 'report only' || 'strict' }}, re-measured on outliers)
+        run: |
+          grep -m1 'model name' /proc/cpuinfo 2>/dev/null || sysctl -n machdep.cpu.brand_string || true
+          cargo run --locked --release --example ct_dudect -- \
+            --enable-dit --scale 4 --retries 2 ${{ matrix.os != 'ubuntu-latest' && '--strict' || '' }}
 
   constant-time:
     name: Constant-Time (Valgrind memcheck, ${{ matrix.backend }})

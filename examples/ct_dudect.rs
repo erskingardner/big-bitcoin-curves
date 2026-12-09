@@ -20,7 +20,8 @@
 //!
 //! Pass `--scale <factor>` (e.g. `--scale 5`) to multiply trial counts for longer soak runs.
 //! Pass `--strict` to exit non-zero on any `MAX|t| > 4.5` (including hardware-level
-//! Apple Silicon `PSTATE.DIT=0` zero-limb multiplier effects).
+//! Apple Silicon `PSTATE.DIT=0` zero-limb multiplier effects, and the operand-dependent
+//! timing of AMD Zen 3 and Zen 4 described in `docs/CONSTANT_TIME.md`, section 4).
 //! Pass `--retries <n>` to re-measure a check that exceeded the threshold up to `n` more
 //! times, each time with a fresh seed and twice the trials; it then fails only if *every*
 //! measurement exceeded the threshold. A real leak grows with the sample size and
