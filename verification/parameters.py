@@ -1,8 +1,13 @@
-"""Replay twelve ECPP certificates across secp384k1, secp512k1, Finney-384 and Finney-512,
-and optionally replay the upstream Lean parameter proofs for Finney-384 and Finney-512."""
+"""Replay the ECPP certificates of secp384k1, secp512k1, Finney-384, Finney-512, bk383 and bk511
+(eighteen curve certificates, plus two for factors of bk511's n - 1), and optionally replay the
+upstream Lean parameter proofs for Finney-384 and Finney-512.
+
+The bk constants come from `compare_curves.py`, which checks them against `src/bk383` and
+`src/bk511`. The other curves' constants come from their committed JSON vector files."""
 
 import argparse
 import csv
+import importlib.util
 import json
 import re
 import subprocess
@@ -18,10 +23,23 @@ PARI_CURVES = (
     ("secp512k1", "secp512k1"),
     ("finney384", "384"),
     ("finney512", "512"),
+    ("bk383", "bk383"),
+    ("bk511", "bk511"),
 )
 
 
+def compare_curves():
+    spec = importlib.util.spec_from_file_location("compare_curves", HERE / "compare_curves.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
 def parameters(curve):
+    if isinstance(curve, str) and curve.startswith("bk"):
+        c = compare_curves().CURVES[curve]
+        return {key: c["lam" if key == "lambda" else key] for key in
+                ("p", "n", "b", "gx", "gy", "beta", "lambda")}
     name = f"finney{curve}" if isinstance(curve, int) else curve
     data = json.loads((ROOT / "vectors" / f"{name}_v1.json").read_text())["parameters"]
     return {key: int(data[key], 16) for key in ("p", "n", "b", "gx", "gy", "beta", "lambda")}

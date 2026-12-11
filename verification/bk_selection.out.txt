@@ -1,0 +1,44 @@
+
+## secp256k1 template 2^256 - 2^32 - c, rule without clause 2.3
+  c =        977  b =   7
+  first hit (977, 7): matches
+  G = (1, 0x4218f20ae6c646b363db68605822fb14264ca8d2587fdd6fbc750d587e76a7ee)
+  secp256k1 G per this rule would be x = 1 (SEC 2 chose its own G)
+  with clause 2.3, c = 977 is rejected: yes
+
+## k = 383 (bk383)
+  c =    1694677  b =  14
+  c =    9070885  b =  12
+  c =   10386889  b =   7
+  first hit (1694677, 14): matches
+  next hits [(9070885, 12), (10386889, 7)]: match
+  first c with b = 7 qualifying: 10386889: matches
+  G = (3, 0x5d03d637b109e79873cc7854abd9d351fbcb19b042897d1f8837103e47e5db40163cea4797fde52cfe623d25f0a29458)
+  [9s]
+
+## k = 511 (bk511)
+  c =   66464101  b =   3
+  c =   97162357  b =  23
+  c =  114231337  b =  39
+  c =  116420569  b =  11
+  c =  158014297  b =  11
+  c =  172034737  b =   3  [b = 7 qualifies]
+  first hit (66464101, 3): matches
+  next hits [(97162357, 23), (114231337, 39)]: match
+  first c with b = 7 qualifying: 172034737: matches
+  G = (1, 0x2)
+  [265s]
+
+## k = 384, same rule (yelhousni/secp384k1 claim)
+  c =    3474933  b =  11
+  first hit (3474933, 11): matches
+  G = (2, 0xf2fa6b58112a14f05edaaa583ed4be80bec4d2f5545f76de0f6b0e30fdf018d66c46da173c765f53b5165086ef170ad6)
+
+## k = 512, same rule (callebtc/libsecp512k1)
+  c =  115401765  b =   3
+  first hit (115401765, 3): matches
+  G = (1, 0x2)
+  [445s]
+
+ALL MATCH (445s, 12 jobs)
+python3 -I verification/bk_selection.py --jobs 12 --extra  4395.33s user 18.64s system 992% cpu 7:24.66 total

@@ -10,14 +10,15 @@ That statement covers exactly the functions in `src/fiat/`. It does not extend t
 
 | Covered by the `fiat-crypto` proofs | Additional verification obligations |
 |---|---|
-| `solinas` backend: base-field `mul`, `square`, `carry`, `add`, `sub`, `opp`, `to_bytes`, `from_bytes` | The wrapper in `src/field_solinas.rs`: the argument that every call meets the input bounds (below), the zero test, equality, parity, canonical-decoding check |
+| `solinas` backend: base-field `mul`, `square`, `carry`, `add`, `sub`, `opp`, `to_bytes`, `from_bytes` (for bk383 / bk511, `mul` and `square` only) | The wrapper in `src/field_solinas.rs`: the argument that every call meets the input bounds (below), the zero test, equality, parity, canonical-decoding check |
+| | bk383 / bk511 `carry`, `add`, `sub`, `opp`, `to_bytes`, `from_bytes`: hand-written in `src/bk_limbs.rs` (see "The bk exception" below) |
 | `fiat` backend: base- and scalar-field Montgomery `mul`, `square`, `add`, `sub`, `opp`, `to_montgomery`, `from_montgomery`, `nonzero`, `selectznz`, `to_bytes`, `from_bytes`, one `divstep` | The inversion loop around `divstep`, the addition chains for inversion and square roots (`src/pow_chain.rs`), `reduce_bytes` |
 | | The `bigint` backend entirely (`crypto-bigint`, not formally verified) |
 | | The scalar field on the `solinas` and `bigint` backends (`crypto-bigint`) |
 | | Point arithmetic, scalar multiplication, GLV decomposition, encodings and every protocol |
 | | Timing behaviour: the proofs are about values, not about constant-time execution (see [`CONSTANT_TIME.md`](CONSTANT_TIME.md)) |
 
-The uncovered arithmetic is checked three ways: all three base-field backends are compiled into the test binary and compared against each other and against plain-integer arithmetic on edge cases and random inputs (`src/secp{384,512}k1/field.rs` and `src/finney{384,512}/field.rs`, `cross_backend`); `fuzz_diff_arith` compares field, scalar and group operations with an arbitrary-precision oracle; and the JSON vectors are checked against the independent C (`callebtc/secp384k1`, `callebtc/libsecp512k1`) and Go (`roasbeef/finneycurves`) implementations.
+The uncovered arithmetic is checked three ways: all three base-field backends are compiled into the test binary and compared against each other and against plain-integer arithmetic on edge cases and random inputs (`src/secp{384,512}k1/field.rs`, `src/finney{384,512}/field.rs` and `src/bk{383,511}/field.rs`, `cross_backend`); `fuzz_diff_arith` compares field, scalar and group operations with an arbitrary-precision oracle; and the JSON vectors are checked against the independent C (`callebtc/secp384k1`, `callebtc/libsecp512k1`) and Go (`roasbeef/finneycurves`) implementations.
 
 ## Tooling Version & Binary Digests
 
@@ -33,7 +34,7 @@ The uncovered arithmetic is checked three ways: all three base-field backends ar
 
 ### 1. `word-by-word-montgomery` (the `fiat` backend)
 
-Saturated 64-bit Montgomery arithmetic for all eight prime moduli (`F_p` and `F_n` of `secp384k1`, `secp512k1`, and—behind `--features finney`—`finney384` and `finney512`), in the shape RustCrypto's `primefield::fiat_monty_field_arithmetic!` expects (`[u64; 6]` / `[u64; 8]`, matching `crypto_bigint::U384` / `U512`). It includes `divstep`, `divstep_precomp` and `msat` for Bernstein-Yang constant-time inversion (1,110 iterations for 384-bit, 1,479 for 512-bit). 64-bit targets only.
+Saturated 64-bit Montgomery arithmetic for all twelve prime moduli (`F_p` and `F_n` of `secp384k1`, `secp512k1`, and—behind `--features finney` and `--features bk`—`finney384`, `finney512`, `bk383` and `bk511`), in the shape RustCrypto's `primefield::fiat_monty_field_arithmetic!` expects (`[u64; 6]` / `[u64; 8]`, matching `crypto_bigint::U384` / `U512`). It includes `divstep`, `divstep_precomp` and `msat` for Bernstein-Yang constant-time inversion (1,110 iterations for 384-bit, 1,479 for 512-bit). 64-bit targets only.
 
 ### 2. `dettman-multiplication` + `unsaturated-solinas` (the `solinas` backend, default on 64-bit targets)
 
@@ -62,6 +63,19 @@ Each generator states its own bounds. The wrapper (`src/field_solinas.rs`) keeps
 The [Lean replay](../verification/README.md) reads the actual intervals from the generated headers and checks these containments for every limb on both curves. The Rust test `long_operation_chains_stay_tight_and_agree` also checks the stored tight invariant after sequences of real operations.
 
 **A stored element is tight but not canonical.** The tight bounds admit values slightly above `p`, so the residue `0` can be stored either as all-zero limbs or as the limbs of `p`. (`p` has exactly one tight representation, because none of its digits in this radix is zero; `modulus_has_no_zero_digit` checks that.) Equality is therefore "the difference is zero", the zero test accepts both representations of zero, and encoding always goes through the canonicalizing `to_bytes`. `assert_zero_test_exact` compares the zero test with the canonical encoding on every value the cross-backend tests produce.
+
+#### The bk exception
+
+bk383 (`2^383 − 1,694,677`) and bk511 (`2^511 − 66,464,101`) are one bit short of their 48- and 64-byte encodings. Their layouts are 7 limbs (`6 x 55` bits `+ 53`) and 9 limbs (`8 x 57` bits `+ 55`), and `dettman-multiplication` synthesizes `mul` and `square` for them. Its input and output bounds have the same shape as in the table above: inputs `<= 2^(w+1) - 2`; outputs `<= 2^(w+1) - 2`, with the last limb `<= 0x2fffffffffffff` (bk383) and `<= 0xbfffffffffffff` (bk511).
+
+`unsaturated-solinas` cannot supply the rest. It places limb `i` at bit `ceil(k*i/n)`, so for `k = 383, n = 7` it emits limbs of 55,55,55,54,55,55,54 bits, which does not match Dettman's layout; for `k = 511, n = 9` it is the same. `carry`, `add`, `sub`, `opp`, `to_bytes` and `from_bytes` for bk are therefore hand-written (`src/bk_limbs.rs`), to the same contract:
+
+- tight limbs `<= 2^w`;
+- loose limbs `< 2^62`, which contains `add` / `sub` / `opp` outputs (`< 3 * 2^w`) and the Dettman outputs;
+- `to_bytes` canonical for every tight input;
+- `from_bytes` tight for every input, folding the spare top bit in as `c`.
+
+Those six functions are outside the fiat-crypto proofs. They are tested in `src/bk{383,511}/field.rs` against `crypto-bigint` and fiat-crypto Montgomery, on random, boundary and arbitrary tight-limb inputs.
 
 ## Exact Synthesis Commands
 
@@ -119,6 +133,26 @@ The [Lean replay](../verification/README.md) reads the actual intervals from the
 ./fiat_crypto unsaturated-solinas --lang Rust --inline \
     finney512_sol 64 9 '2^512 - 314258493' carry add sub opp to_bytes from_bytes \
     > src/fiat/fp512_solinas.rs
+
+# opt-in `--features bk`: bk383 (2^383 - 1694677) and bk511 (2^511 - 66464101)
+./fiat_crypto word-by-word-montgomery --lang Rust \
+    bk383_fe 64 '2^383 - 1694677' \
+    > src/fiat/bk383_fp_64.rs
+./fiat_crypto word-by-word-montgomery --lang Rust \
+    bk383_sc 64 '0x7ffffffffffffffffffffffffffffffffffffffffffffffe9d3c5f38208f2de0d5b2dc052a6530781d50115218da2b2b' \
+    > src/fiat/bk383_fn_64.rs
+./fiat_crypto word-by-word-montgomery --lang Rust \
+    bk511_fe 64 '2^511 - 66464101' \
+    > src/fiat/bk511_fp_64.rs
+./fiat_crypto word-by-word-montgomery --lang Rust \
+    bk511_sc 64 '0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff6a919040bbfbd74532bab8d8fb6d004d5407c095a8d60db430fabbba5bbd6c69' \
+    > src/fiat/bk511_fn_64.rs
+./fiat_crypto dettman-multiplication --lang Rust --inline \
+    bk383_dett 64 7 53 2 '2^383 - 1694677' \
+    > src/fiat/bk383_fp_dettman.rs
+./fiat_crypto dettman-multiplication --lang Rust --inline \
+    bk511_dett 64 9 55 2 '2^511 - 66464101' \
+    > src/fiat/bk511_fp_dettman.rs
 ```
 
 ## Committed File Digests (SHA-256)
@@ -141,6 +175,12 @@ The [Lean replay](../verification/README.md) reads the actual intervals from the
 | `src/fiat/fp384_solinas.rs` | `unsaturated-solinas` | `7 x u64` | `45842ceabb2f87f98444f780a85fdc88ac5db9a973f2f5c66d96f10944fffd10` |
 | `src/fiat/fp512_dettman.rs` | `dettman-multiplication` | `9 x u64` | `af7d609695be1a66e420e49c41959201d71d0455fdac5c6e689a65db0010b014` |
 | `src/fiat/fp512_solinas.rs` | `unsaturated-solinas` | `9 x u64` | `60648bfcc772710b610aa702f049167433795aa7665650ce3c728429e0d6e951` |
+| `src/fiat/bk383_fp_64.rs` | `word-by-word-montgomery` | `6 x u64` | `b46b94b351ef07ce3d6edbc2ba7a23bb097926370c1a89ab8187354e14f0ae6e` |
+| `src/fiat/bk383_fn_64.rs` | `word-by-word-montgomery` | `6 x u64` | `0d1571f7f6f35336cea30e03ca4aa47814c7f52276505eecb3921fc9629ba601` |
+| `src/fiat/bk511_fp_64.rs` | `word-by-word-montgomery` | `8 x u64` | `1e5a5660e008048fbb87513897cddf5218c7c4f2b40c146b04f14a564db2a6b3` |
+| `src/fiat/bk511_fn_64.rs` | `word-by-word-montgomery` | `8 x u64` | `243ec7437ac3e4440aec6ac930dcce4bec6068e6105fea0d5e69f797c220d52b` |
+| `src/fiat/bk383_fp_dettman.rs` | `dettman-multiplication` | `7 x u64` | `cfcad904738ef5d8ee688b5bda2774cec69ee90fee52be438d82de40c531c8d6` |
+| `src/fiat/bk511_fp_dettman.rs` | `dettman-multiplication` | `9 x u64` | `f7e9055506ba528f795fdd7b7f3c312b862850ab4f44016e549eedf69ae8dfee` |
 
 Each module in `src/fiat/mod.rs` is annotated with `#[rustfmt::skip]` so `cargo fmt` preserves byte-for-byte identity with `fiat_crypto` stdout.
 

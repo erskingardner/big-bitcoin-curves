@@ -3,8 +3,15 @@
 //!
 //! With `--features finney`, this crate also exposes the Finney curve pair
 //! (`finney384` and `finney512`, `roasbeef/finneycurves`) over the same three verified /
-//! cross-checked field backends and protocol machinery; see `docs/SAFECURVES_AND_ECOSYSTEM.md`
-//! for a full mathematical and ecosystem comparison.
+//! cross-checked field backends and protocol machinery.
+//!
+//! With `--features bk`, it exposes Brandon Black's `bk383` and `bk511` curves
+//! (`bip-bk-curves`) with `bip-bk-schnorr` signatures, on the same three field backends. Their
+//! special-form field combines fiat-crypto `dettman-multiplication` with hand-written limb
+//! helpers (`src/bk_limbs.rs`); `docs/DECISIONS.md` explains why.
+//!
+//! `docs/CURVE_COMPARISON.md` compares all of these curves with each other and with
+//! Decaf448 and P-521.
 //!
 //! Built on the RustCrypto [`elliptic_curve`], [`primefield`], and [`primeorder`]
 //! ecosystem in `#![no_std]` safe Rust (`#![forbid(unsafe_code)]`).
@@ -155,6 +162,8 @@ macro_rules! cfg_field_monty {
     };
 }
 
+#[cfg(all(feature = "bk", feature = "schnorr"))]
+mod bk_schnorr_ops;
 mod curve_ops;
 #[cfg(feature = "ecdh")]
 mod ecdh_ops;
@@ -173,12 +182,30 @@ pub(crate) mod fiat;
     )
 ))]
 mod field_solinas;
+// Hand-written limb helpers for the bk special-form fields, gated like `field_solinas`.
+#[cfg(all(
+    feature = "bk",
+    any(
+        test,
+        finneycurves_backend = "solinas",
+        all(
+            not(finneycurves_backend = "bigint"),
+            not(finneycurves_backend = "fiat"),
+            target_pointer_width = "64"
+        )
+    )
+))]
+mod bk_limbs;
 #[cfg(feature = "musig2")]
 mod musig2_ops;
 mod pow_chain;
 #[cfg(feature = "schnorr")]
 mod schnorr_ops;
 
+#[cfg(feature = "bk")]
+pub mod bk383;
+#[cfg(feature = "bk")]
+pub mod bk511;
 #[cfg(feature = "finney")]
 pub mod finney384;
 #[cfg(feature = "finney")]

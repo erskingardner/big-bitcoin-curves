@@ -5,8 +5,8 @@
 #
 # Two families of modules are synthesized:
 #
-# 1. word-by-word-montgomery (64-bit limb width) for all eight prime moduli
-#    (secp384k1 / secp512k1 and Finney-384 / Finney-512 F_p and F_n), compatible with
+# 1. word-by-word-montgomery (64-bit limb width) for all twelve prime moduli
+#    (secp384k1 / secp512k1, Finney-384 / Finney-512 and bk383 / bk511 F_p and F_n), compatible with
 #    `primefield::fiat_monty_field_arithmetic!`. Used by `finneycurves_backend="fiat"`.
 #
 # 2. Special-form (`p = 2^k - c`) base-field arithmetic in an unsaturated radix, used by
@@ -115,6 +115,8 @@ mkdir -p "${WORK_DIR}/out"
 SECP384K1_N_HEX="0xfffffffffffffffffffffffffffffffffffffffffffffffe86e734718d057d608e6711619496b4993b7dddc71b3d1467"
 SECP512K1_N_HEX="0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffe1b15e6d415349d8b211d4426113d4d10351674f79d6849b3ffe147daf2637909"
 FINNEY_N384_HEX="0xfffffffffffffffffffffffffffffffffffffffffffffffe267ad6b9071c17330362ea374cbd1d5136432c91592e0c71"
+BK383_N_HEX="0x7ffffffffffffffffffffffffffffffffffffffffffffffe9d3c5f38208f2de0d5b2dc052a6530781d50115218da2b2b"
+BK511_N_HEX="0x7fffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff6a919040bbfbd74532bab8d8fb6d004d5407c095a8d60db430fabbba5bbd6c69"
 FINNEY_N512_HEX="0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffffedd2794cdfcf7475fffe2f922d0c8587e7602d68aa9a8c11986d52c874fa9b077"
 
 (
@@ -203,6 +205,40 @@ FINNEY_N512_HEX="0xfffffffffffffffffffffffffffffffffffffffffffffffffffffffffffff
         finney512_sol 64 9 '2^512 - 314258493' \
         carry add sub opp to_bytes from_bytes \
         > out/fp512_solinas.rs
+
+    # bk383 / bk511: Montgomery for `fiat`, and Dettman `mul` / `square` for `solinas`.
+    # `unsaturated-solinas` has no limb layout matching Dettman's for 2^383 - c or 2^511 - c
+    # (it spreads the bits unevenly), so their carry/add/sub/opp/byte helpers are hand-written
+    # in src/bk_limbs.rs.
+    echo "Synthesizing bk383 base field (dettman-multiplication, 7 limbs: 6x55 + 53 bits)..." >&2
+    ./fiat_crypto dettman-multiplication --lang Rust --inline \
+        bk383_dett 64 7 53 2 '2^383 - 1694677' \
+        > out/bk383_fp_dettman.rs
+
+    echo "Synthesizing bk511 base field (dettman-multiplication, 9 limbs: 8x57 + 55 bits)..." >&2
+    ./fiat_crypto dettman-multiplication --lang Rust --inline \
+        bk511_dett 64 9 55 2 '2^511 - 66464101' \
+        > out/bk511_fp_dettman.rs
+
+    echo "Synthesizing bk383 base field (word-by-word-montgomery, 6x64-bit limbs)..." >&2
+    ./fiat_crypto word-by-word-montgomery --lang Rust \
+        bk383_fe 64 '2^383 - 1694677' \
+        > out/bk383_fp_64.rs
+
+    echo "Synthesizing bk383 scalar field (word-by-word-montgomery, 6x64-bit limbs)..." >&2
+    ./fiat_crypto word-by-word-montgomery --lang Rust \
+        bk383_sc 64 "$BK383_N_HEX" \
+        > out/bk383_fn_64.rs
+
+    echo "Synthesizing bk511 base field (word-by-word-montgomery, 8x64-bit limbs)..." >&2
+    ./fiat_crypto word-by-word-montgomery --lang Rust \
+        bk511_fe 64 '2^511 - 66464101' \
+        > out/bk511_fp_64.rs
+
+    echo "Synthesizing bk511 scalar field (word-by-word-montgomery, 8x64-bit limbs)..." >&2
+    ./fiat_crypto word-by-word-montgomery --lang Rust \
+        bk511_sc 64 "$BK511_N_HEX" \
+        > out/bk511_fn_64.rs
 )
 
 FILES=(
@@ -222,6 +258,12 @@ FILES=(
     "fp384_solinas.rs"
     "fp512_dettman.rs"
     "fp512_solinas.rs"
+    "bk383_fp_64.rs"
+    "bk383_fn_64.rs"
+    "bk511_fp_64.rs"
+    "bk511_fn_64.rs"
+    "bk383_fp_dettman.rs"
+    "bk511_fp_dettman.rs"
 )
 
 if [[ "$MODE" == "check" ]]; then

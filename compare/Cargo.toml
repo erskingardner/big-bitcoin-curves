@@ -1,0 +1,32 @@
+[package]
+name = "curve-compare"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0 OR MIT"
+description = "Side-by-side sign / verify / size comparison of the large Bitcoin curve candidates"
+publish = false
+
+# Kept out of the root workspace so that the comparison-only dependencies (k256, p521,
+# ed448-goldilocks, criterion) never enter the core crate's lockfile, `cargo deny` or
+# `cargo vet` scope.
+[workspace]
+
+[dependencies]
+finneycurves = { path = "..", features = ["finney", "bk"] }
+ed448-goldilocks = { version = "=0.14.0-pre.15", default-features = false, features = ["signing"] }
+k256 = { version = "0.14.0", default-features = false, features = ["schnorr"] }
+p521 = { version = "0.14.1", default-features = false, features = ["ecdsa"] }
+secp256k1 = { version = "0.33.1", default-features = false, features = ["alloc"] }
+sha2 = { version = "0.11.0", default-features = false }
+
+[dev-dependencies]
+criterion = "0.7"
+
+[[bench]]
+name = "compare"
+harness = false
+
+[lints.rust.unexpected_cfgs]
+level = "warn"
+check-cfg = ['cfg(finneycurves_backend, values("bigint", "fiat", "solinas"))']
