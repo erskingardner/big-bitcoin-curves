@@ -76,35 +76,36 @@ jobs:
       - name: Clippy (library with each protocol feature on its own)
         run: |
           cargo clippy --locked --no-default-features --lib -- -D warnings
-          for feature in schnorr ecdh ellswift musig2 alloc finney; do
+          for feature in schnorr ecdh ellswift musig2 alloc finney bk; do
             cargo clippy --locked --no-default-features --features "$feature" --lib -- -D warnings
           done
-      - name: Clippy (default backend, default + finney features)
+      - name: Clippy (default backend, default + finney,bk features)
         run: |
           cargo clippy --locked --all-targets -- -D warnings
-          cargo clippy --locked --features finney --all-targets -- -D warnings
-      - name: Clippy (bigint backend, default + finney features)
+          cargo clippy --locked --features finney,bk --all-targets -- -D warnings
+      - name: Clippy (bigint backend, default + finney,bk features)
         env:
           RUSTFLAGS: --cfg finneycurves_backend="bigint"
         run: |
           cargo clippy --locked --all-targets -- -D warnings
-          cargo clippy --locked --features finney --all-targets -- -D warnings
-      - name: Clippy (fiat backend, default + finney features)
+          cargo clippy --locked --features finney,bk --all-targets -- -D warnings
+      - name: Clippy (fiat backend, default + finney,bk features)
         env:
           RUSTFLAGS: --cfg finneycurves_backend="fiat"
         run: |
           cargo clippy --locked --all-targets -- -D warnings
-          cargo clippy --locked --features finney --all-targets -- -D warnings
-      - name: Clippy (cargo-fuzz targets and constant-time harness)
+          cargo clippy --locked --features finney,bk --all-targets -- -D warnings
+      - name: Clippy (cargo-fuzz targets, constant-time harness and curve comparison)
         run: |
           cargo clippy --locked --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
           cargo clippy --locked --manifest-path ctgrind/Cargo.toml --all-targets -- -D warnings
-      - name: Check rustdoc (default and --features finney)
+          cargo clippy --locked --manifest-path compare/Cargo.toml --all-targets -- -D warnings
+      - name: Check rustdoc (default and --features finney,bk)
         env:
           RUSTDOCFLAGS: -D warnings
         run: |
           cargo doc --locked --no-deps
-          cargo doc --locked --features finney --no-deps
+          cargo doc --locked --features finney,bk --no-deps
       - name: Bare-metal 64-bit no_std (aarch64-unknown-none) on every backend (default and --features finney)
         run: |
           for flags in "" "--features=finney"; do
@@ -172,11 +173,11 @@ jobs:
       - name: Run test suite with overflow checks and debug assertions (dev profile)
         run: |
           cargo nextest run --locked
-          cargo nextest run --locked --features finney
+          cargo nextest run --locked --features finney,bk
       - name: Run test suite & vector reproducibility check
         run: |
           cargo nextest run --locked --release
-          cargo nextest run --locked --release --features finney
+          cargo nextest run --locked --release --features finney,bk
           cargo test --locked --doc --release
           cargo test --locked --doc --release --features finney
           cargo run --locked --release --example gen_vectors -- --check
@@ -186,7 +187,7 @@ jobs:
       - name: Run core test suite without the protocol features
         run: |
           cargo nextest run --locked --release --no-default-features
-          cargo nextest run --locked --release --no-default-features --features finney
+          cargo nextest run --locked --release --no-default-features --features finney,bk
       # Timing measurement on a shared runner is noisy: a check fails only if it exceeds the
       # threshold in all three measurements (the second and third use fresh inputs and two and
       # four times the samples). The deterministic gate is the `constant-time` job below.

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """Check that the helper crates build against the dependency versions the library pins.
 
-`fuzz/` and `ctgrind/` are separate Cargo workspaces with their own lockfiles. The fuzzers
-and the Valgrind constant-time check are only evidence about the library if they compile the
-same dependency code as `cargo test` does, so every package that appears in a helper
+`fuzz/`, `ctgrind/` and `compare/` are separate Cargo workspaces with their own lockfiles. The
+fuzzers, the Valgrind constant-time check and the curve comparison benchmarks are only evidence
+about the library if they compile the same dependency code as `cargo test` does, so every package that appears in a helper
 lockfile and in the root `Cargo.lock` must have the same version and checksum in both.
 
 Usage:
@@ -15,7 +15,7 @@ import re
 import sys
 
 ROOT = pathlib.Path(__file__).resolve().parent.parent
-HELPERS = ("fuzz/Cargo.lock", "ctgrind/Cargo.lock")
+HELPERS = ("fuzz/Cargo.lock", "ctgrind/Cargo.lock", "compare/Cargo.lock")
 
 
 def packages(path):

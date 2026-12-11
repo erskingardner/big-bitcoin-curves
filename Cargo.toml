@@ -1,5 +1,5 @@
 [workspace]
-exclude = ["fuzz"]
+exclude = ["compare", "fuzz"]
 
 [package]
 name = "finneycurves"
@@ -7,7 +7,7 @@ version = "0.1.0"
 edition = "2024"
 rust-version = "1.100"
 license = "Apache-2.0 OR MIT"
-description = "Independent pure-Rust implementation of secp384k1 and secp512k1 (with optional Finney-384 / Finney-512 support)"
+description = "Independent pure-Rust implementation of secp384k1 and secp512k1 (with optional Finney-384 / Finney-512 and bk383 / bk511 support)"
 publish = false
 
 # The benchmark and the examples use the protocol modules. Declaring that lets
@@ -29,6 +29,7 @@ required-features = ["schnorr", "ecdh", "ellswift", "musig2"]
 [features]
 default = ["schnorr", "ecdh", "ellswift", "musig2"]
 alloc = ["elliptic-curve/alloc", "primeorder/alloc", "signature?/alloc"]
+bk = []
 ecdh = ["dep:sha2"]
 ellswift = ["dep:sha2"]
 finney = []

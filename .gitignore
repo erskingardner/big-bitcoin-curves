@@ -4,3 +4,5 @@
 /fuzz/corpus
 .DS_Store
 /ctgrind/target
+/compare/target
+__pycache__/

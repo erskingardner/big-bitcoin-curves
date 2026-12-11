@@ -1,199 +1,101 @@
-# `finneycurves-rs`
+# big-bitcoin-curves
 
-Independent, pure-Rust (`#![no_std]`, `#![forbid(unsafe_code)]`, zero heap allocation) implementation of the **`secp384k1`** and **`secp512k1`** Koblitz-style elliptic curves (`j = 0` over pseudo-Mersenne primes), with optional **`--features finney`** support for **Finney-384** and **Finney-512**:
+Bitcoin's discussion of a cryptography upgrade has produced several proposals for a larger elliptic curve. This repository compares them side by side:
 
-- **`secp384k1` (default):** `y² = x³ + 10` over `p = 2^384 − 25,454,517`, prime group order `n` (cofactor `1`), NUMS generator `Gx = SHA-384("secp384k1 generator:2")` with even `Gy`, 48-byte field/scalar encoding (~192-bit classical security), cross-checked live against [`callebtc/secp384k1`](https://github.com/callebtc/secp384k1).
-- **`secp512k1` (default):** `y² = x³ + 3` over `p = 2^512 − 115,401,765`, prime group order `n` (cofactor `1`), NUMS generator `Gx = SHA-512("secp512k1 generator:0")` with even `Gy`, 64-byte field/scalar encoding (~256-bit classical security), cross-checked live against [`callebtc/libsecp512k1`](https://github.com/callebtc/libsecp512k1).
-- **Opt-in `--features finney` (`finney384`, `finney512`):** Exposes the Finney `y² = x³ + 7` curve pair (`p = 2^384 − 225,114,369` and `p = 2^512 − 314,258,493`) over the exact same three verified/cross-checked field backends and protocol stack, cross-checked live against [`roasbeef/finneycurves`](https://github.com/roasbeef/finneycurves) ([`scripts/crosscheck-go.sh`](scripts/crosscheck-go.sh)); see **[`docs/SAFECURVES_AND_ECOSYSTEM.md`](docs/SAFECURVES_AND_ECOSYSTEM.md)** for the full SafeCurves scorecard and ecosystem comparison.
+- their parameters;
+- each proposal's rationale, from its own sources;
+- their security margins;
+- key and signature sizes;
+- signing and verification speed under one harness.
 
-> **Experimental Cryptography Warning**
->
-> - **Not standardized, not audited:** Neither `secp384k1` / `secp512k1` nor Finney-384 / Finney-512 is a SECG curve, and neither the curves, this implementation, nor the versions of the cryptographic dependencies it pins have received third-party review (`cargo vet` passes through exemptions; see [`docs/DECISIONS.md`](docs/DECISIONS.md)). Like all elliptic curves, all four fall to Shor's algorithm on a cryptographically relevant quantum computer. **Do not use with real funds or production keys.**
-> - **Mandatory point validation:** Curves of `j`-invariant `0` (`y² = x³ + b`) over `p ≡ 1 (mod 3)` admit six twist isomorphism classes, several of which contain small prime factors. Because `b` does not appear in short-Weierstrass Jacobian doubling, **every untrusted encoded point must be validated on-curve** via `decode_compressed`, `decode_xonly`, or `AffinePoint::from_sec1_point` to prevent invalid-curve attacks.
-> - **One key, one encoding, with the strict decoders only:** `decode_compressed` and `decode_xonly` accept exactly one byte string per point, and every protocol in this crate reads keys through them. The generic RustCrypto parsers (`AffinePoint::from_sec1_point`, `PublicKey::from_sec1_bytes`) validate the same way but also accept the uncompressed and compact SEC 1 forms, and at the `AffinePoint` level the identity. Do not hash, sign, compare or deduplicate bytes that were only checked by those parsers; re-encode the point first.
-> - **Signing fault checks.** Use `SigningKey::sign_with_aux_verified` or `Session::sign_verified` to verify before returning a signature. Callers migrating from the original release-mode `Session::sign` must retain their own public nonce and pass it to `sign_verified` to preserve the previous fault check. MuSig2's `deterministic_sign` checks its partial internally.
-> - **Constant-time evidence.** The Valgrind harness checks secret-dependent branches and memory accesses in specific compiled binaries (`388` checks across `secp384k1`, `secp512k1`, `finney384`, and `finney512`). The timing harness also measures complete MuSig2 nonce generation, partial signing and ElligatorSwift key creation; its strict run passed `74` checks (`37` per curve family across all four curves) on each field backend on Apple M4 Max with DIT enabled. See the [coverage, hardware settings and positive controls](docs/CONSTANT_TIME.md).
-> - **Enable `PSTATE.DIT` on Apple Silicon:** with `PSTATE.DIT` at its default of `0`, the same binaries show a large, reproducible operand-dependent timing difference in scalar arithmetic on two of the three backends, although the machine code has no secret-dependent branch. A `#![forbid(unsafe_code)]` library cannot set the bit, so callers that handle secret keys should set `PSTATE.DIT = 1` at their application boundary. See [`docs/CONSTANT_TIME.md`](docs/CONSTANT_TIME.md).
-> - **AMD Zen 3 and Zen 4 show operand-dependent timing too:** on GitHub's Linux runners with these CPUs the same measurement finds a small, reproducible difference between small and random operands in the `fiat` backend's field inversion, although the machine code has no secret-dependent branch and the same inversion measures clean on the Zen 5 and Intel runners. Single checks on all three backends cross the threshold on AMD runners as well, in some runs and not in others. The mechanism is not identified, and unlike on Apple Silicon this project knows of no switch that turns it off. CI therefore fails on this measurement on macOS and only reports it on Linux. See [`docs/CONSTANT_TIME.md`](docs/CONSTANT_TIME.md#x86-64-runners).
+It also contains an independent Rust implementation of six of them.
 
----
+**The full comparison is in [`docs/CURVE_COMPARISON.md`](docs/CURVE_COMPARISON.md).** This page summarizes it.
 
-## Motivation: What We Are Trying to Do Here
-
-Larger Koblitz-style siblings of Bitcoin's `secp256k1`—preserving the curve equation `y² = x³ + 7`, prime group order, and the efficiently computable cube-root endomorphism `φ(x, y) = (β·x, y) = λ·(x, y)` popularized for Bitcoin verification by [Hal Finney in February 2011](https://bitcointalk.org/index.php?topic=3238.0)—are being evaluated in Bitcoin's cryptography-upgrade and post-quantum transition discussions.
-
-Cryptographic confidence in new curve parameters and arithmetic comes from **implementation diversity**:
-
-1. **Clean-room independence:** `finneycurves-rs` was built from scratch in safe `#![no_std]` Rust using **only the published domain parameters and public API specifications** from [`callebtc/secp384k1`](https://github.com/callebtc/secp384k1), [`callebtc/libsecp512k1`](https://github.com/callebtc/libsecp512k1), and [`roasbeef/finneycurves`](https://github.com/roasbeef/finneycurves). No upstream C, Go, or Lean implementation source code was read or ported.
-2. **Independent parameter & proof stack:** Every curve constant (`p`, `n`, `G`, `(β, λ)`, quadratic twist order `3 × prime`, and universal GLV split bounds `< 2^192` / `< 2^256`) is independently verified from first principles in Rust against an arbitrary-precision `num-bigint` oracle, backed by **three** cross-checked base-field implementations (special-form and Montgomery code synthesized by `fiat-crypto v0.1.6`, and `crypto-bigint`) and exhaustive prime-order small-curve group tests.
-3. **Bit-for-bit cross-implementation equivalence:** Through language-neutral JSON test-vector suites ([`vectors/`](vectors/SCHEMA.md)) and live black-box C and Go runners ([`scripts/crosscheck-c.sh`](scripts/crosscheck-c.sh) against `callebtc/secp384k1` & `callebtc/libsecp512k1`, and [`scripts/crosscheck-go.sh`](scripts/crosscheck-go.sh) against `roasbeef/finneycurves`), we verify bit-for-bit agreement across canonical/non-canonical encodings, field/scalar arithmetic, square roots, twist rejections, group law edge cases, GLV rounding cliffs, multi-scalar multiplications, BIP-340-style Schnorr signing & verification, Taproot x-only key tweaking, ECDH, BIP-324 ElligatorSwift, and BIP-327 MuSig2.
-
-### Current Scope & Protocol Interoperability
-
-- **Core Arithmetic & Group Layer (`--no-default-features` compatible):** `F_p` arithmetic on three interchangeable backends (`solinas`, `bigint`, `fiat`) and Montgomery `F_n` arithmetic, complete Renes–Costello–Batina `a = 0` projective group operations on all secret-handling paths, L1-resident compile-time fixed-base `mul_base_ct` / `mul_base_ct_affine`, 2-stream constant-time GLV `mul_ct` / `mul_ct_affine`, fast Jacobian (`2M + 5S` / `8M + 3S`) 4-stream GLV + width-5 w-NAF + Strauss `double_mul_affine_vartime` / `double_mul_vartime`, and compressed SEC 1 & BIP-340 even-`y` x-only point codecs.
-- **Protocol Suite (default features: `schnorr`, `ecdh`, `ellswift`, `musig2` — all `#![no_std]` & zero-`alloc`):**
-  - `schnorr`: BIP-340-style signing & zero-inversion fast-reject verification (`SHA-384` / `SHA-512`), zero-`alloc` Strauss `verify_batch` on shared doublings, opt-in `sign_with_aux_verified`, and BIP-341 x-only `tweak_add` / `check_tweaked` (**upstream-verified** against C on `secp384k1`/`secp512k1` and against Go on `finney384`/`finney512`).
-  - `ecdh`: Constant-time `diffie_hellman_point`, `diffie_hellman` (compressed-point SHA-384/512 KDF, **upstream-verified** against C), and `diffie_hellman_custom`.
-  - `ellswift`: BIP-324 ElligatorSwift (`96`-byte / `128`-byte uniform public keys, constant-time `XSwiftEC`, 8-case `XSwiftECInv`, deterministic/RNG encoding, and v2 transport XDH — **upstream-verified** against C on `secp384k1`/`secp512k1`).
-  - `musig2`: BIP-327 two-nonce multi-signatures (`key_sort`, `KeyAggContext` with chained plain & x-only tweaks, compile-time single-use non-`Clone` `SecNonce`, `PubNonce`, `AggNonce`, `Session`, `deterministic_sign`, `partial_sig_verify`, and `partial_sig_agg` — **upstream-verified** end-to-end against C on `secp384k1`/`secp512k1`).
-  - See **[`docs/SAFECURVES_AND_ECOSYSTEM.md`](docs/SAFECURVES_AND_ECOSYSTEM.md)** and **[`docs/PROTOCOL_SPECS.md`](docs/PROTOCOL_SPECS.md)** for full domain-separation tag tables across both curve pairs. (Silent Payments / BIP-352 is deferred to transaction-layer crates.)
-
----
-
-## Related Projects & Ecosystem Call-Outs
-
-This crate sits alongside several active projects and verification efforts exploring 384-bit and 512-bit Koblitz/GLV curves:
-
-- **[`callebtc/secp384k1`](https://github.com/callebtc/secp384k1) & [`callebtc/libsecp512k1`](https://github.com/callebtc/libsecp512k1)** — Upstream C89/`__int128` + portable 32-bit (`15×26` / `20×26` limb) ports of `libsecp256k1` defining this crate's **default `secp384k1` and `secp512k1` curves** and their protocol tags (`BIP0340-{384,512}/*`, `bip324_ellswift_xonly_ecdh_{384,512}`, `KeyAgg-{384,512}*`, `MuSig-{384,512}/*`). Cross-checked bit-for-bit against this crate via [`scripts/crosscheck-c.sh`](scripts/crosscheck-c.sh).
-- **[`roasbeef/finneycurves`](https://github.com/roasbeef/finneycurves)** *(Olaoluwa Osuntokun / Roasbeef)* — Go + Lean 4 repository defining **Finney-384** and **Finney-512** (`y² = x³ + 7`) and their 2-cycle partners (**Hal-384** / **Hal-512**), complete with Lean 4 parameter proofs, Goose/Perennial Go-limb proofs, and PARI/GP checks. Available in this crate via **`--features finney`** (`finneycurves::finney384`, `finneycurves::finney512`) and cross-checked live via [`scripts/crosscheck-go.sh`](scripts/crosscheck-go.sh); see [`docs/SAFECURVES_AND_ECOSYSTEM.md`](docs/SAFECURVES_AND_ECOSYSTEM.md).
-- **[`mjamiv`'s GLV `ReciprocalSplit` Review Bundle](https://gist.github.com/mjamiv/7ff4b7d640fffabbd15e00a7d67a60fc)** — Generalizes the rounded `2^S`-shifted Babai GLV split proof in Lean 4 across both `roasbeef/finneycurves` and `callebtc/secp384k1`, paired with deterministic rounding-transition boundary vectors. We adapted its exact integer triangle-inequality budget certificate and clamped rounding-cliff witness tests in [`tests/suite/scalar_mul_encoding.rs`](tests/suite/scalar_mul_encoding.rs) for both Finney-384 (`S = 2^575`) and Finney-512 (`S = 2^768`).
-- **[`RustCrypto/elliptic-curves`](https://github.com/RustCrypto/elliptic-curves)** & **[`mit-plv/fiat-crypto`](https://github.com/mit-plv/fiat-crypto)** — `finneycurves-rs` builds on RustCrypto's `primefield` + `primeorder` (complete `EquationAIsZero` formulas, as in the `p384` crate) and adapts `k256`'s GLV decomposition approach (`Apache-2.0 OR MIT`). The field code synthesized by `fiat-crypto v0.1.6` comes from three of its generators: `dettman-multiplication` and `unsaturated-solinas` for the default special-form field, and `word-by-word-montgomery` (with `divstep`) for the `fiat` backend. What those proofs cover, and what they do not, is spelled out in [`docs/PROVENANCE.md`](docs/PROVENANCE.md).
-- **[`bitcoin-core/secp256k1`](https://github.com/bitcoin-core/secp256k1)** — The reference this crate follows wherever it had a choice: a special-form field on unsaturated limbs (its 5x52 field), Koblitz GLV + w-NAF + Strauss verification, fixed-base table accumulation without per-lookup re-validation (`ecmult_gen`), signing without self-verification, Valgrind-based constant-time testing (`ctime_tests`), Bernstein–Yang `safegcd` inversion (scalar field and variable-time paths; the default field inverts in constant time with a fixed addition chain instead), and exhaustive small-curve prime-order group-law testing. [`docs/DECISIONS.md`](docs/DECISIONS.md) records each of these choices.
-
-### Why `secp384k1` (`callebtc/secp384k1`) and `Finney-384` (`roasbeef/finneycurves`) Are Different Curves
-
-Both curves scan `p = 2^384 − c` requiring `p ≡ 7 (mod 12)`, prime order `n < 2^384` (cofactor `1`), optimal quadratic twist order `3 × prime`, and large MOV embedding degree—but differ in `(p, b, G)` (and similarly at 512 bits between `secp512k1` and `Finney-512`):
-
-| Property | **`secp384k1`** (Default) | **Finney-384** (`--features finney`) |
+| Curve(s) | Proposed by | In one line |
 |---|---|---|
-| **Base-field prime `p`** | `2^384 − 25,454,517` (`c` = 25 bits, `< 2^26` for 15×26-bit C limbs) | `2^384 − 225,114,369` (`c` = 28 bits) |
-| **Curve equation** | `y² = x³ + 10` (`b = 10`, smallest `b ≥ 1` at minimal `c`) | `y² = x³ + 7` (`b = 7` pinned to match Bitcoin) |
-| **GLV multiplier width** | Enforced `t > ⌊√p⌋ + 2` + smaller-multiplier `λ` so `G1, G2 < 2^384` at `2^576` | `t ≈ 1.85√p`, conjugate `λ` (`G1` is 385 bits at `2^576`; 384 bits at `2^575`) |
-| **Generator `G`** | `Gx = SHA-384("secp384k1 generator:2")`, **even** `Gy` (`0x02`) | Minimal `Gx = 1`, `Gy` the smaller of the two roots (**odd**, `0x03`) |
+| **secp384k1**, **secp512k1** | Calle ([C](https://github.com/callebtc/secp384k1), [C](https://github.com/callebtc/libsecp512k1)) | libsecp256k1 ported to a larger `j = 0` curve with as little change as possible. `(p, b, G)` are the first output of a deterministic search: smallest single-limb `c`, then smallest `b`, then a hashed `G`. |
+| **Finney-384**, **Finney-512** | roasbeef ([Go + Lean](https://github.com/roasbeef/finneycurves)) | Bitcoin's own equation `y² = x³ + 7` at a larger size: `b` is fixed at 7 and the smallest `c` that works is used. Each comes with a 2-cycle partner curve ("Hal") for proofs. |
+| **bk383**, **bk511** | Brandon Black ([bip-bk-curves](https://github.com/rbitcoin-org/bips/blob/rbtc/pq-outline/rbtc/bip-bk-curves.md)) | One bit narrower than 384 and 512, so a 48- or 64-byte encoding has a spare bit for the `y` parity. Schnorr hashes with SHA-256 only. Dispatched by key length in tapscript and AND-composed with SHRINCS. |
+| **Decaf448** / Ed448 | Hamburg; IRTF CFRG ([RFC 9496](https://www.rfc-editor.org/rfc/rfc9496.html), [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html)) | The CFRG's ~224-bit curve, built on a golden-ratio prime, with the cofactor removed by Decaf. It is suggested on Delving Bitcoin, but no Bitcoin scheme has been specified. |
+| **P-521** | [Delving Bitcoin 3338](https://delvingbitcoin.org/t/design-for-a-bitcoin-cryptography-upgrade/3338) | The largest standardized prime curve, proposed next to SHRINCS to ease adoption. |
 
----
+All of these curves fall to Shor's algorithm. Each proposal uses a larger curve as a classical hedge, mostly alongside a hash-based post-quantum signature.
 
-## Architecture & Field Backends
+## At a glance
 
-### 1. Three Interchangeable Base-Field Implementations
+| | secp384k1 | Finney-384 | bk383 | Decaf448 | secp512k1 | Finney-512 | bk511 | P-521 |
+|---|---|---|---|---|---|---|---|---|
+| Curve | `y² = x³ + 10` | `y² = x³ + 7` | `y² = x³ + 14` | Edwards, `d = −39081` | `y² = x³ + 3` | `y² = x³ + 7` | `y² = x³ + 3` | `y² = x³ − 3x + b` |
+| Field prime | `2^384 − 25454517` | `2^384 − 225114369` | `2^383 − 1694677` | `2^448 − 2^224 − 1` | `2^512 − 115401765` | `2^512 − 314258493` | `2^511 − 66464101` | `2^521 − 1` |
+| Prime group order | 384 bits | 384 bits | 383 bits | 446 bits | 512 bits | 512 bits | 511 bits | 521 bits |
+| Rho security | 2^191.0 | 2^191.0 | 2^190.5 | 2^222.8 | 2^255.0 | 2^255.0 | 2^254.5 | 2^260.3 |
+| Twist | `3·prime` | `3·prime` | `3·prime` | `4·prime` | `3·prime` | `3·prime` | `3·prime` | `5·7·…·P461` |
+| GLV endomorphism | yes | yes | yes | no | yes | yes | yes | no |
+| Public key | 48 B (x-only) | 48 B (x-only) | 48 B (x + parity bit) | 56 B | 64 B (x-only) | 64 B (x-only) | 64 B (x + parity bit) | 67 B (SEC 1) |
+| Signature | 96 B | 96 B | 96 B | 112 B | 128 B | 128 B | 128 B | 132 B (ECDSA) |
+| Signature hash | SHA-384 | SHA-384 | SHA-256 (`expand_message_xmd`) | SHAKE256 | SHA-512 | SHA-512 | SHA-256 (`expand_message_xmd`) | SHA-512 |
 
-Selected at build time with `RUSTFLAGS='--cfg finneycurves_backend="<name>"'`. Whichever one is selected, every `cargo test` run compiles all three and cross-checks them against each other on edge cases and `proptest` inputs.
+### Signing and verification
 
-- **`solinas` (default on 64-bit targets):** special-form arithmetic for `p = 2^k − c` on unsaturated limbs (`7` limbs for Finney-384, `9` for Finney-512), the approach of libsecp256k1's 5x52 field. Multiplication, squaring, carrying, addition, subtraction, negation and byte conversion are synthesized by `fiat-crypto v0.1.6` (`dettman-multiplication` + `unsaturated-solinas`, [`src/fiat/`](src/fiat/mod.rs)); inversion and square roots are fixed addition chains over them.
-- **`bigint` (default on every other target):** `primefield::monty_field_arithmetic!` over `crypto-bigint::U384` (`6 × u64`) and `U512` (`8 × u64`) Montgomery arithmetic, with 62-bit `safegcd` inversion.
-- **`fiat` (64-bit targets only):** `primefield::fiat_monty_field_arithmetic!` wired to committed `fiat-crypto v0.1.6` 64-bit `word-by-word-montgomery` synthesis, including Bernstein–Yang `divstep` constant-time inversion (`1,110` steps for 384-bit; `1,479` steps for 512-bit).
+Timings on an Apple M4 Max. Every scheme runs through the same harness ([`compare/`](compare/)). The baseline is libsecp256k1 (BIP-340), which signs in 8.6 µs and verifies in 16.4 µs.
 
-The scalar field `F_n` uses Montgomery arithmetic on every backend: `fiat-crypto` code under `fiat`, `crypto-bigint` otherwise.
+| | sign | verify | verify ÷ libsecp256k1 | verify, all on the same field arithmetic ÷ k256 |
+|---|--:|--:|--:|--:|
+| secp384k1 | 41 µs | 78 µs | 4.8× | 6.8× |
+| Finney-384 | 41 µs | 78 µs | 4.8× | 6.8× |
+| bk383 ¹ | 41 µs | 74 µs | 4.5× | 6.7× |
+| Decaf448 ² | 105 µs | 346 µs | 21.2× | 12.1× |
+| secp512k1 | 72 µs | 134 µs | 8.2× | 13.4× |
+| Finney-512 | 72 µs | 136 µs | 8.3× | 13.6× |
+| bk511 ¹ | 72 µs | 132 µs | 8.1× | 13.2× |
+| P-521 ECDSA ³ | 274 µs | 284 µs | 17.3× | — |
 
-**What "formally verified" covers.** The `fiat-crypto` proofs cover the limb-level field functions of the `solinas` and `fiat` backends, for inputs inside stated bounds. They do not cover the Rust wrappers that call those functions (including the argument that the bounds always hold), the zero test and equality, the addition chains, the `bigint` backend, the scalar field outside `fiat`, point arithmetic, scalar multiplication, encodings, or any protocol. Those rest on tests, differential fuzzing against an arbitrary-precision oracle, and cross-implementation vectors. See [`docs/PROVENANCE.md`](docs/PROVENANCE.md).
+1. bk uses the same kind of special-form field as the other curves: 7×55-bit and 9×57-bit limbs, with multiplication generated by fiat-crypto. Its carry, addition, subtraction and byte-conversion helpers are hand-written ([`src/bk_limbs.rs`](src/bk_limbs.rs)), because fiat-crypto has no matching limb layout for primes one bit short of the byte boundary. They are cross-checked against two independent field implementations but not formally verified. The bk authors' C library reports bk383 verification at 2.2–2.8× libsecp256k1, close to Calle's 2.6× for secp384k1.
+2. A Schnorr signature over Decaf448 that is this repository's own construction, for measurement only, on RustCrypto's `ed448-goldilocks` field and point code. Ed448 itself, as shipped in that crate, verifies in 707 µs.
+3. RustCrypto `p521`, as shipped.
 
-### 2. Group Law, GLV & Point Encodings
+### What the comparison shows
 
-- **Complete `a = 0` formulas:** `primeorder::point_arithmetic::EquationAIsZero` (Renes–Costello–Batina EUROCRYPT 2016, Algorithms 7–9) eliminates exceptional-point branches across all constant-time paths.
-- **L1-resident `const` basepoint tables:** 8-accumulator (32-bit window spacing) signed radix-16 affine tables (`11.4 KiB` for Finney-384 and `19.1 KiB` for Finney-512 on the default field) constructed at compile time via Montgomery batch inversion—zero `std` or runtime `OnceLock` initialization required.
-- **GLV scalar multiplication:**
-  - `mul_base_ct(&k)` / `mul_base_ct_affine(&k)`: constant-time fixed-base `k · G` with linear 8-entry masked window scans and `core::hint::black_box` sign-mask barriers. Table entries are accumulated straight from their coordinates, as libsecp256k1's `ecmult_gen` does, and the result is validated once.
-  - `mul_ct(&P, &k)` / `mul_ct_affine(&P_aff, &k)`: constant-time variable-base `k · P` using 2-stream GLV decomposition (`|k1|, |k2| < 2^192` or `< 2^256`) and two 8-point `LookupTable`s, halving curve doublings. The affine form skips the field inversion the projective form needs before it can apply the endomorphism.
-  - **The `*` operator is not the fast path.** `ProjectivePoint * Scalar` is constant-time and correct, but it is `primeorder`'s generic ladder, which a curve cannot replace: no endomorphism, and no basepoint table for `ProjectivePoint::GENERATOR * k`. It takes `1.3` to `1.5` times as long as `mul_ct` and `2.6` to `3.6` times as long as `mul_base_ct`. The protocols in this crate never use it.
-  - `double_mul_affine_vartime(&a, &P_aff, &b)` & `double_mul_vartime(&a, &P, &b)`: **variable-time (public verification inputs only)** `a · P + b · G` using 4-stream GLV decomposition, width-5 w-NAF recoding, compile-time `G`/`φ(G)` affine odd tables, single-inversion batch-normalized `P`/`φ(P)` affine odd tables, and `2M + 5S` / `8M + 3S` Jacobian Strauss interleaved doubling.
-  - `schnorr::verify_batch`: Strauss multi-scalar multiplication over the whole batch, four signatures (eight points) per pass on one shared doubling chain, on a fixed stack buffer. In a batch of 64, a signature costs `16%` to `21%` less than a single verification.
-- **Canonical point codecs:** Fixed-width compressed SEC 1 (`49` / `65` bytes) and BIP-340 even-`y` x-only (`48` / `64` bytes), enforcing canonical `< p` coordinates and `y² ≡ x³ + 7 (mod p)`, with exactly one encoding per point. The generic `Sec1Point` parsers validate the same way but accept more than one encoding per key (see the warning at the top).
+- **The three curves of each size perform the same.** secp384k1, Finney-384 and bk383 differ in `c`, `b`, `G`, the hash and the key encoding. None of those changes the cost of arithmetic, so on equal arithmetic they sign and verify at the same speed. The same holds for the 512-bit class. Choosing between them is a question of rules and encodings, not of speed.
+- **What they disagree on:**
+  - how to choose `b`: smallest, as Calle and bk do, or Bitcoin's 7, as Finney does;
+  - how to choose `G`: hashed (Calle) or smallest `x` (Finney, bk);
+  - x-only keys (Calle, Finney) versus a full point with a parity bit (bk);
+  - SHA-384/512 tagged hashes (Calle, Finney) versus SHA-256 only (bk).
+- **The selection rules overlap.** Run at 512 bits instead of 511, the bk rule gives exactly secp512k1's `p` and `b`, with `G = (1, 2)` instead of Calle's hashed generator ([`verification/bk_selection.out.txt`](verification/bk_selection.out.txt)).
+- **The step from 384 to 512 bits doubles the cost.** On equal arithmetic, signing and verifying are about twice as slow, for about 64 more bits of rho security.
+- **No curve has a known attack better than generic rho.** The risks differ in kind: the `D = −3` structure shared by every `j = 0` curve, how many choices went into each selection rule, new encodings and hashes, P-521's nonce-bias history and unexplained generator (its seed was traced to a 1997 `lrand48` run in 2026), and how little review the 2026 proposals have had. Section 4.1 of the comparison goes through them curve by curve.
+- **Decaf448 sits between the two sizes on security.** Without an endomorphism, on equal arithmetic it verifies at about the speed of the 512-bit curves. In exchange it avoids the `D = −3` structure that every `j = 0` curve shares, and it meets every SafeCurves criterion.
 
-### Apple M4 Max Performance Snapshot (`rustc 1.100.1 --release`, `#![forbid(unsafe_code)]`)
+## The implementation
 
-Fastest backend per curve in bold. Methodology, all 40 benchmarks and the before/after comparison are in [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md).
+`finneycurves` is the crate in this repository. The crate name predates the rename of the repository. It is a `#![no_std]`, `#![forbid(unsafe_code)]`, allocation-free Rust implementation of:
 
-| Operation | Finney-384 `solinas` (default) | Finney-384 `bigint` | Finney-384 `fiat` | Finney-512 `solinas` (default) | Finney-512 `bigint` | Finney-512 `fiat` |
-|---|---:|---:|---:|---:|---:|---:|
-| `field/mul` | **`18.59 ns`** | `33.54 ns` | `26.08 ns` | **`25.16 ns`** | `57.04 ns` | `42.01 ns` |
-| `field/square` | **`9.24 ns`** | `33.57 ns` | `28.14 ns` | **`13.11 ns`** | `56.65 ns` | `48.49 ns` |
-| `field/invert` (constant-time) | **`5.13 µs`** | `6.15 µs` | `18.98 µs` | **`10.35 µs`** | `10.42 µs` | `36.58 µs` |
-| `field/sqrt` (`a^((p+1)/4)`) | **`5.02 µs`** | `16.83 µs` | `14.73 µs` | **`10.33 µs`** | `34.99 µs` | `29.87 µs` |
-| `group/mul_base_ct` (`k · G`) | **`40.87 µs`** | `90.02 µs` | `85.95 µs` | **`71.14 µs`** | `171.70 µs` | `154.96 µs` |
-| `group/mul_ct_glv` (`k · P`) | **`82.23 µs`** | `209.76 µs` | `172.39 µs` | **`142.87 µs`** | `413.50 µs` | `332.94 µs` |
-| `group/double_mul_affine_vartime` (`a · P + b · G`) | **`72.00 µs`** | `174.28 µs` | `138.04 µs` | **`126.29 µs`** | `350.83 µs` | `275.69 µs` |
-| `schnorr/sign` | **`41.83 µs`** | `91.20 µs` | `80.79 µs` | **`72.16 µs`** | `172.50 µs` | `156.47 µs` |
-| `schnorr/verify` | **`73.12 µs`** | `174.55 µs` | `138.93 µs` | **`124.29 µs`** | `343.84 µs` | `270.42 µs` |
-| `schnorr/verify_batch`, per signature in a batch of 64 | **`61.21 µs`** | `140.28 µs` | `113.51 µs` | **`104.13 µs`** | `271.64 µs` | `215.66 µs` |
-| `ellswift/decode` (constant-time `XSwiftEC`) | **`26.09 µs`** | `64.03 µs` | `83.57 µs` | **`52.20 µs`** | `126.47 µs` | `164.50 µs` |
-| `ellswift/create` | **`55.94 µs`** | `128.24 µs` | `115.32 µs` | **`109.56 µs`** | `285.21 µs` | `253.14 µs` |
+- **secp384k1** and **secp512k1** (default features): BIP-340-style Schnorr, Taproot tweaking, ECDH, BIP-324 ElligatorSwift and BIP-327 MuSig2. Cross-checked bit for bit against Calle's C libraries.
+- **Finney-384** and **Finney-512** (`--features finney`): the same protocol stack, cross-checked against roasbeef's Go.
+- **bk383** and **bk511** (`--features bk`): curve arithmetic and `bip-bk-schnorr`, checked against all 32 of the spec's test vectors.
 
-Against the previous default (`bigint` at commit `00e82e2`), on the same machine: Schnorr signing went from `130.3 µs` to `41.8 µs` (Finney-384) and from `251.1 µs` to `72.2 µs` (Finney-512), verification from `175.1 µs` to `73.1 µs` and from `342.7 µs` to `124.3 µs`.
+There are three interchangeable field backends, with fiat-crypto-synthesized special-form and Montgomery arithmetic (bk's special-form field adds hand-written limb helpers). Every constant is verified independently, and the constant-time behaviour is checked with Valgrind and dudect.
 
----
+> **Experimental cryptography.** None of these curves is standardized for Bitcoin. Neither they nor this implementation has had third-party review. Do not use it with real funds or production keys. Untrusted points must go through the crate's validating decoders: `j = 0` curves have twists with small subgroups. The full list of warnings and how to use the crate safely are in [`docs/IMPLEMENTATION.md`](docs/IMPLEMENTATION.md).
 
-## Verification, Cross-Checking & Supply-Chain Hygiene
+Documentation:
 
-Pinned toolchain: **Rust `1.100`** ([`rust-toolchain.toml`](rust-toolchain.toml), Edition `2024`).
+- [`docs/CURVE_COMPARISON.md`](docs/CURVE_COMPARISON.md): the comparison. Parameters, rationale, security, sizes and benchmarks, with methodology and caveats.
+- [`docs/IMPLEMENTATION.md`](docs/IMPLEMENTATION.md): the crate. Scope, warnings, architecture, field backends, benchmarks per backend, the commands to verify it, and a map of the repository.
+- [`docs/SAFECURVES_AND_ECOSYSTEM.md`](docs/SAFECURVES_AND_ECOSYSTEM.md): the SafeCurves scorecard and the ecosystem positions.
+- [`docs/DECISIONS.md`](docs/DECISIONS.md), [`docs/PROTOCOL_SPECS.md`](docs/PROTOCOL_SPECS.md), [`docs/PARAMETERS.md`](docs/PARAMETERS.md), [`docs/PROVENANCE.md`](docs/PROVENANCE.md), [`docs/CONSTANT_TIME.md`](docs/CONSTANT_TIME.md), [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md), [`docs/REFERENCES.md`](docs/REFERENCES.md).
+- [`verification/`](verification/README.md): certificates, Lean proofs, and the independent parameter scripts ([`compare_curves.py`](verification/compare_curves.py), [`bk_selection.py`](verification/bk_selection.py)).
+
+To reproduce the comparison:
 
 ```sh
-# 1. Format and lint: library on every field backend, fuzz targets, constant-time harness
-cargo fmt --all -- --check
-cargo clippy --all-targets -- -D warnings
-RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo clippy --all-targets -- -D warnings
-RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo clippy --all-targets -- -D warnings
-cargo clippy --manifest-path fuzz/Cargo.toml --all-targets -- -D warnings
-cargo clippy --manifest-path ctgrind/Cargo.toml --all-targets -- -D warnings
-
-# 2. Run the full suite (Baillie-PSW parameters, exhaustive small curves, GLV certificates,
-#    three-way field cross-checks, Schnorr/Taproot/ECDH/EllSwift/MuSig2, and JSON vectors):
-#    first in the dev profile, which keeps overflow checks and debug assertions, then optimized
-#    on the default backend (`solinas` on 64-bit targets), on `bigint` and on `fiat`
-cargo nextest run
-cargo nextest run --release
-cargo nextest run --release --features finney
-RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo nextest run --release
-RUSTFLAGS='--cfg finneycurves_backend="fiat"' cargo nextest run --release
-#    and the core arithmetic tests with every protocol module switched off
-cargo nextest run --release --no-default-features
-
-# 3. Verify committed fiat-crypto files match fresh v0.1.6 synthesis
-./scripts/regen-fiat.sh --check
-
-# 4. Verify deterministic v1 JSON vectors and cross-check live against C (secp384k1/secp512k1) and Go (Finney)
-cargo run --release --features finney --example gen_vectors -- --check
-./scripts/crosscheck-c.sh
-./scripts/crosscheck-go.sh
-
-# 5. Constant-time, deterministic: Valgrind memcheck with the secrets marked undefined
-#    (Linux with valgrind installed; `--docker` runs it in a container from anywhere)
-./scripts/ctgrind.sh --docker
-RUSTFLAGS='--cfg finneycurves_backend="bigint"' ./scripts/ctgrind.sh --docker
-RUSTFLAGS='--cfg finneycurves_backend="fiat"' ./scripts/ctgrind.sh --docker
-
-# 6. Constant-time, statistical: Welch's t-test on execution time (dudect, ARM64 PSTATE.DIT = 1)
-#    The result depends on the CPU: on AMD Zen 3 and Zen 4 some checks stay over the threshold
-#    (docs/CONSTANT_TIME.md, section 4, "x86-64 runners"), so CI runs it without --strict on Linux
-cargo run --release --features finney --example ct_dudect -- --enable-dit --scale 4 --strict --retries 2
-
-# 7. Fuzzing: every cargo-fuzz target from the committed seed corpus, 60 s each
-./scripts/fuzz-smoke.sh
-
-# 8. Supply chain: licenses, advisories, yanked versions and sources (cargo-deny); change
-#    detection for the dependency set (cargo-vet passes through exemptions: the cryptographic
-#    dependencies are unaudited, see docs/DECISIONS.md); consistent lockfiles
-cargo deny check
-cargo vet
-python3 scripts/check-lockfiles.py
-
-# 9. Criterion benchmarks
-cargo bench --bench curves
+cd compare
+cargo run --release --bin report                                        # default build
+RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo run --release --bin report   # equal arithmetic
+python3 -I ../verification/compare_curves.py                            # parameters and security metrics
 ```
-
-CI runs steps 1 to 8 on every pull request, with native tests and timing checks on Linux and macOS. It also executes the unit and integration suites and reproduces all eight vector files as 32-bit WebAssembly under Wasmtime on the default and Solinas backends. The parameter job replays the certificates and Lean proofs. A weekly soak repeats fuzzing for 30 minutes per target and increases the timing sample size. [CI](.github/workflows/ci.yml) · [Soak](.github/workflows/soak.yml)
-
----
-
-## Repository Map & Documentation
-
-- [`src/`](src/lib.rs) — `#![no_std]` library (`secp384k1`, `secp512k1`, optional `finney384` / `finney512`, `curve_ops`, `field_solinas`, `pow_chain`, `schnorr_ops`, `ecdh_ops`, `ellswift_ops`, `musig2_ops`, and committed `fiat/` synthesis).
-- [`vectors/`](vectors/SCHEMA.md) — Language-neutral `finneycurves-vectors-v1` and `finneycurves-protocols-v1` JSON suites for `secp384k1` / `secp512k1` (410 records) and `finney384` / `finney512` (428 records).
-- [`examples/`](examples/) — Deterministic vector generator ([`gen_vectors.rs`](examples/gen_vectors.rs)) and empirical `dudect` timing harness ([`ct_dudect.rs`](examples/ct_dudect.rs)).
-- [`scripts/`](scripts/) — `fiat-crypto v0.1.6` regeneration ([`regen-fiat.sh`](scripts/regen-fiat.sh)), black-box C equivalence check ([`crosscheck-c.sh`](scripts/crosscheck-c.sh)), black-box Go equivalence check ([`crosscheck-go.sh`](scripts/crosscheck-go.sh)), Valgrind constant-time check ([`ctgrind.sh`](scripts/ctgrind.sh)), bounded fuzzing run ([`fuzz-smoke.sh`](scripts/fuzz-smoke.sh)) and its seed generator ([`gen-fuzz-seeds.py`](scripts/gen-fuzz-seeds.py)), and the lockfile consistency check ([`check-lockfiles.py`](scripts/check-lockfiles.py)).
-- [`ctgrind/`](ctgrind/src/main.rs) — Stand-alone harness crate for the Valgrind check. It issues the memcheck client requests itself, so the library needs no hooks and stays `#![forbid(unsafe_code)]`.
-- [`tests/suite/`](tests/suite/main.rs) — Single-binary integration suite (`ref_math`, `parameters`, `field_scalar`, `exhaustive`, `scalar_mul_encoding`, `protocols`, `vectors`).
-- [`fuzz/`](fuzz/Cargo.toml) — `cargo-fuzz` targets for untrusted byte decoding and differential arithmetic, with a committed seed corpus ([`fuzz/seeds/`](fuzz/seeds/)).
-- [`.github/workflows/`](.github/workflows/ci.yml) — CI gates ([`ci.yml`](.github/workflows/ci.yml)) and the weekly soak run ([`soak.yml`](.github/workflows/soak.yml)).
-- [`docs/SAFECURVES_AND_ECOSYSTEM.md`](docs/SAFECURVES_AND_ECOSYSTEM.md) — **11-criterion SafeCurves scorecard, Bitcoin ecosystem comparison (`SHRINCS` + `P-521`, `Decaf448`, `secp384k1`/`secp512k1` vs Finney), 32-bit hardware-wallet & GLV analysis, and `--features finney` guide.**
-- [`docs/PROTOCOL_SPECS.md`](docs/PROTOCOL_SPECS.md) — **Schnorr, Taproot tweaking, ECDH, ElligatorSwift & MuSig2 specs, with the upstream-verified vs `draft-finneycurves-rs` domain-tag contract for Go interoperability.**
-- [`docs/PARAMETERS.md`](docs/PARAMETERS.md) — Independent Baillie-PSW primality, twist order, `(β, λ)` pairing verification, and Finney-384 vs `callebtc/secp384k1` comparison.
-- [`docs/PROVENANCE.md`](docs/PROVENANCE.md) — What the `fiat-crypto` proofs cover and what they do not, tool and file digests, exact synthesis commands, and the limb bounds the wrappers rely on.
-- [`docs/DECISIONS.md`](docs/DECISIONS.md) — Dependency inventory, the three field backends, complete `EquationAIsZero` group law, L1-resident 8-accumulator `BASEPOINT_TABLE`, GLV shift bounds, signing without self-verification, and the constant-time and fuzzing gates.
-- [`docs/CONSTANT_TIME.md`](docs/CONSTANT_TIME.md) — The constant-time claim, the Valgrind check and its results, declassification points, `dudect` measurements on Apple silicon with `PSTATE.DIT` on and off and on GitHub's x86-64 runners, the function inventory, and what neither check covers.
-- [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md) — Criterion tables for all three backends, the before/after comparison, batch verification, and the headroom not taken.
-- [`docs/SCHNORR_DESIGN.md`](docs/SCHNORR_DESIGN.md) — Phase 2 Schnorr signature ecosystem survey, subtle implementation traps, and recommended Rust architecture.
-- [`docs/REFERENCES.md`](docs/REFERENCES.md) — Complete bibliography of papers, standards, tools, and repositories consulted.
-- [Verification evidence and replay instructions](verification/README.md) cover the parameter certificates, pinned Lean parameter proofs, Rust GLV schedule, Solinas limb bounds, and BIP-327 transcript checks.
 
 ## License
 

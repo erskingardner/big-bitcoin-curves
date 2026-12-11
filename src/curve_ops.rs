@@ -730,6 +730,8 @@ macro_rules! impl_curve_ops {
             /// inversion (`P` may be [`AffinePoint::IDENTITY`]).
             #[cfg(any(feature = "schnorr", test))]
             #[must_use]
+            // Unused by the bk curves, which have no BIP-340 or MuSig2 module.
+            #[cfg_attr(feature = "bk", allow(dead_code))]
             pub(crate) fn mul_base_ct_add_affine(k: &Scalar, p: &AffinePoint) -> AffinePoint {
                 let mut sum = mul_base_ct_proj(k);
                 let out = sum
@@ -1218,6 +1220,8 @@ macro_rules! impl_curve_ops {
             /// Used by MuSig2 nonce aggregation and partial-signature verification.
             #[cfg(any(feature = "musig2", all(test, feature = "schnorr")))]
             #[must_use]
+            // Unused by the bk curves, which have no BIP-340 or MuSig2 module.
+            #[cfg_attr(feature = "bk", allow(dead_code))]
             pub(crate) fn lincomb_two_affine_vartime_jac(
                 a: &Scalar,
                 p: &AffinePoint,
@@ -1232,6 +1236,8 @@ macro_rules! impl_curve_ops {
             /// inverting `R.Z` to check even `y`. Infinity and x-coordinate mismatches skip the inversion.
             #[cfg(feature = "schnorr")]
             #[must_use]
+            // Unused by the bk curves, which have no BIP-340 or MuSig2 module.
+            #[cfg_attr(feature = "bk", allow(dead_code))]
             pub(crate) fn verify_schnorr_lincomb_vartime(
                 minus_e: &Scalar,
                 pk: &AffinePoint,
@@ -1838,13 +1844,20 @@ macro_rules! impl_curve_ops {
         };
         #[allow(unused_imports)]
         pub(crate) use ops_impl::coord_fe;
+        // Curves without a MuSig2 or BIP-340 module (`bk383`, `bk511`) leave some of these unused.
         #[cfg(feature = "musig2")]
+        #[allow(unused_imports)]
         pub(crate) use ops_impl::lincomb_two_affine_vartime_jac;
         #[cfg(feature = "schnorr")]
+        #[allow(unused_imports)]
         pub(crate) use ops_impl::{
             STRAUSS_POINTS, VartimeJac, lincomb_multi_affine_vartime_jac, mul_base_ct_add_affine,
             mul_base_vartime_jac, verify_schnorr_lincomb_vartime,
         };
+        // `bip-bk-schnorr` verification (`bk383`, `bk511`) compares `R'` in Jacobian form itself.
+        #[cfg(feature = "schnorr")]
+        #[allow(unused_imports)]
+        pub(crate) use ops_impl::double_mul_affine_vartime_jac;
     };
 }
 
