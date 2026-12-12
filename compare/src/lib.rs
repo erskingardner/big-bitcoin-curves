@@ -11,13 +11,15 @@
 //! | `secp384k1`, `secp512k1` | Calle's curves | BIP-340-style, SHA-384/512 tags | this repository |
 //! | `finney384`, `finney512` | roasbeef's curves | BIP-340-style, SHA-384/512 tags | this repository |
 //! | `bk383`, `bk511` | Brandon Black's curves | `bip-bk-schnorr` | this repository |
-//! | `decaf448` | Decaf448 (RFC 9496) | BIP-340-shaped Schnorr, no spec | [`decaf448`] on `ed448-goldilocks` |
+//! | `decaf448` | Decaf448 (RFC 9496) | BIP-340-style Schnorr (`docs/DECAF448_SCHNORR.md`) | [`decaf448`] on fiat-crypto's p448 field |
+//! | `decaf448 (goldilocks)` | Decaf448 (RFC 9496) | the same | [`decaf448`] on RustCrypto `ed448-goldilocks` |
 //! | `ed448` | Ed448-Goldilocks | Ed448 (RFC 8032) | RustCrypto `ed448-goldilocks`, as shipped |
 //! | `p521` | NIST P-521 | ECDSA (RFC 6979, SHA-512) | RustCrypto `p521` |
 //!
 //! [`all`] lists them in display order; `src/bin/report.rs` times them and prints the tables
 //! used in `docs/CURVE_COMPARISON.md`; `benches/compare.rs` runs the same closures under
-//! Criterion.
+//! Criterion. Besides keygen, sign and verify, the harness times public-key decoding alone and,
+//! for the schemes that have it, batch verification.
 
 pub mod decaf448;
 
@@ -52,6 +54,13 @@ pub trait Scheme {
     fn sign(sk: &Self::SigningKey, msg: &[u8]) -> Vec<u8>;
     /// Parse the public key and the signature from bytes, then verify.
     fn verify(pk: &[u8], msg: &[u8], sig: &[u8]) -> bool;
+    /// Parse (decode and validate) a public key only.
+    fn parse_public_key(pk: &[u8]) -> bool;
+    /// Parse every `(public key, message, signature)` and batch-verify them; `None` if the
+    /// implementation has no batch verification.
+    fn verify_batch(_items: &[(&[u8], &[u8], &[u8])]) -> Option<bool> {
+        None
+    }
 }
 
 /// `len` bytes of secret material from `seed`, masked so that every scheme accepts them as a
@@ -173,6 +182,11 @@ impl Scheme for Secp256k1 {
         let sig = secp256k1::schnorr::Signature::from_byte_array(sig);
         secp256k1::schnorr::verify(&sig, msg, &pk).is_ok()
     }
+
+    fn parse_public_key(pk: &[u8]) -> bool {
+        <[u8; 32]>::try_from(pk)
+            .is_ok_and(|pk| secp256k1::XOnlyPublicKey::from_byte_array(pk).is_ok())
+    }
 }
 
 /// secp256k1 BIP-340 through RustCrypto `k256`: the same curve on a Rust implementation of the
@@ -211,6 +225,10 @@ impl Scheme for Secp256k1K256 {
             return false;
         };
         vk.verify_raw(msg, &sig).is_ok()
+    }
+
+    fn parse_public_key(pk: &[u8]) -> bool {
+        k256::schnorr::VerifyingKey::from_slice(pk).is_ok()
     }
 }
 
@@ -256,6 +274,28 @@ macro_rules! finney_like {
                     return false;
                 };
                 vk.verify(msg, &sig).is_ok()
+            }
+
+            fn parse_public_key(pk: &[u8]) -> bool {
+                finneycurves::$m::schnorr::VerifyingKey::from_slice(pk).is_ok()
+            }
+
+            fn verify_batch(items: &[(&[u8], &[u8], &[u8])]) -> Option<bool> {
+                use finneycurves::$m::schnorr::{BatchItem, Signature, VerifyingKey, verify_batch};
+                let mut parsed = Vec::with_capacity(items.len());
+                for (pk, msg, sig) in items {
+                    let (Ok(verifying_key), Ok(signature)) =
+                        (VerifyingKey::from_slice(pk), Signature::from_slice(sig))
+                    else {
+                        return Some(false);
+                    };
+                    parsed.push(BatchItem {
+                        verifying_key,
+                        message: msg,
+                        signature,
+                    });
+                }
+                Some(verify_batch(&parsed, &[0u8; _]).is_ok())
             }
         }
     };
@@ -330,6 +370,28 @@ macro_rules! bk {
                 };
                 vk.verify(msg, &sig).is_ok()
             }
+
+            fn parse_public_key(pk: &[u8]) -> bool {
+                finneycurves::$m::schnorr::VerifyingKey::from_slice(pk).is_ok()
+            }
+
+            fn verify_batch(items: &[(&[u8], &[u8], &[u8])]) -> Option<bool> {
+                use finneycurves::$m::schnorr::{BatchItem, Signature, VerifyingKey, verify_batch};
+                let mut parsed = Vec::with_capacity(items.len());
+                for (pk, msg, sig) in items {
+                    let (Ok(verifying_key), Ok(signature)) =
+                        (VerifyingKey::from_slice(pk), Signature::from_slice(sig))
+                    else {
+                        return Some(false);
+                    };
+                    parsed.push(BatchItem {
+                        verifying_key,
+                        message: msg,
+                        signature,
+                    });
+                }
+                Some(verify_batch(&parsed, &[0u8; _]).is_ok())
+            }
         }
     };
 }
@@ -337,39 +399,84 @@ macro_rules! bk {
 bk!(Bk383, "bk383", bk383, 48);
 bk!(Bk511, "bk511", bk511, 64);
 
-/// Schnorr over Decaf448 ([`decaf448`]).
+/// BIP-340-style Schnorr over Decaf448 ([`decaf448`]) on this repository's fiat-crypto backend.
 pub struct Decaf448;
+/// The same scheme and algorithms on RustCrypto `ed448-goldilocks`'s field and point code.
+pub struct Decaf448Goldilocks;
 
-impl Scheme for Decaf448 {
-    const ID: &'static str = "decaf448";
-    const SCHEME: &'static str =
-        "BIP-340-shaped Schnorr over Decaf448 (SHAKE256; no specification)";
-    const IMPLEMENTATION: &'static str = "this repository (`compare/src/decaf448.rs`) on RustCrypto ed448-goldilocks field and point formulas";
-    const SECRET_KEY_LEN: usize = decaf448::LEN;
-    const PUBLIC_KEY_LEN: usize = decaf448::LEN;
-    const SIGNATURE_LEN: usize = decaf448::SIG_LEN;
-    type SigningKey = decaf448::SigningKey;
+macro_rules! decaf {
+    ($ty:ident, $id:literal, $backend:ty, $imp:literal) => {
+        impl Scheme for $ty {
+            const ID: &'static str = $id;
+            const SCHEME: &'static str =
+                "BIP-340-style Schnorr over Decaf448 (SHAKE256 tagged hashes; `docs/DECAF448_SCHNORR.md`)";
+            const IMPLEMENTATION: &'static str = $imp;
+            const SECRET_KEY_LEN: usize = decaf448::LEN;
+            const PUBLIC_KEY_LEN: usize = decaf448::LEN;
+            const SIGNATURE_LEN: usize = decaf448::SIG_LEN;
+            type SigningKey = decaf448::SigningKey<$backend>;
 
-    fn keygen(secret: &[u8]) -> Self::SigningKey {
-        decaf448::SigningKey::from_bytes(secret.try_into().expect("56 bytes"))
-            .expect("valid secret key")
-    }
+            fn keygen(secret: &[u8]) -> Self::SigningKey {
+                decaf448::SigningKey::from_bytes(secret.try_into().expect("56 bytes"))
+                    .expect("valid secret key")
+            }
 
-    fn public_key(sk: &Self::SigningKey) -> Vec<u8> {
-        sk.public_key().to_vec()
-    }
+            fn public_key(sk: &Self::SigningKey) -> Vec<u8> {
+                sk.public_key().to_vec()
+            }
 
-    fn sign(sk: &Self::SigningKey, msg: &[u8]) -> Vec<u8> {
-        sk.sign(msg, &[0u8; 32]).to_vec()
-    }
+            fn sign(sk: &Self::SigningKey, msg: &[u8]) -> Vec<u8> {
+                sk.sign(msg, &[0u8; decaf448::AUX_LEN]).to_vec()
+            }
 
-    fn verify(pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-        let Ok(pk) = <&[u8; decaf448::LEN]>::try_from(pk) else {
-            return false;
-        };
-        decaf448::VerifyingKey::from_bytes(pk).is_some_and(|vk| vk.verify(msg, sig))
-    }
+            fn verify(pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+                <&[u8; decaf448::LEN]>::try_from(pk)
+                    .ok()
+                    .and_then(decaf448::VerifyingKey::<$backend>::from_bytes)
+                    .is_some_and(|vk| vk.verify(msg, sig))
+            }
+
+            fn parse_public_key(pk: &[u8]) -> bool {
+                <&[u8; decaf448::LEN]>::try_from(pk)
+                    .ok()
+                    .and_then(decaf448::VerifyingKey::<$backend>::from_bytes)
+                    .is_some()
+            }
+
+            fn verify_batch(items: &[(&[u8], &[u8], &[u8])]) -> Option<bool> {
+                let mut keys = Vec::with_capacity(items.len());
+                for (pk, _, _) in items {
+                    let Some(vk) = <&[u8; decaf448::LEN]>::try_from(*pk)
+                        .ok()
+                        .and_then(decaf448::VerifyingKey::<$backend>::from_bytes)
+                    else {
+                        return Some(false);
+                    };
+                    keys.push(vk);
+                }
+                let batch: Vec<_> = keys
+                    .iter()
+                    .zip(items)
+                    .map(|(vk, (_, msg, sig))| (vk, *msg, *sig))
+                    .collect();
+                Some(decaf448::verify_batch(&batch, &[0u8; 32]))
+            }
+        }
+    };
 }
+
+decaf!(
+    Decaf448,
+    "decaf448",
+    decaf448::group::Fiat,
+    "this repository (`compare/src/decaf448/`) on fiat-crypto `p448_solinas_64`"
+);
+decaf!(
+    Decaf448Goldilocks,
+    "decaf448 (goldilocks)",
+    decaf448::group::Goldilocks,
+    "this repository's algorithms (`compare/src/decaf448/`) on RustCrypto ed448-goldilocks field and point code"
+);
 
 /// Ed448 (RFC 8032) through RustCrypto `ed448-goldilocks`, as shipped.
 pub struct Ed448;
@@ -406,6 +513,11 @@ impl Scheme for Ed448 {
         };
         let sig = ed448_goldilocks::Signature::from_bytes(sig);
         vk.verify_raw(&sig, msg).is_ok()
+    }
+
+    fn parse_public_key(pk: &[u8]) -> bool {
+        <&[u8; 57]>::try_from(pk)
+            .is_ok_and(|pk| ed448_goldilocks::VerifyingKey::from_bytes(pk).is_ok())
     }
 }
 
@@ -445,9 +557,13 @@ impl Scheme for P521 {
         };
         vk.verify(msg, &sig).is_ok()
     }
+
+    fn parse_public_key(pk: &[u8]) -> bool {
+        p521::ecdsa::VerifyingKey::from_sec1_bytes(pk).is_ok()
+    }
 }
 
-/// The three measured operations.
+/// The measured operations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
     /// Parse a secret key and derive its public key (`d * G`, constant time).
@@ -456,7 +572,12 @@ pub enum Op {
     Sign,
     /// Parse the public key and the signature, then verify.
     Verify,
+    /// Parse (decode and validate) the public key only.
+    ParsePublicKey,
 }
+
+/// `n` distinct `(public key, message, signature)` triples.
+type BatchInputs = Vec<(Vec<u8>, Vec<u8>, Vec<u8>)>;
 
 /// Object-safe view of a [`Scheme`], for iterating over all of them.
 pub trait DynScheme {
@@ -470,6 +591,9 @@ pub trait DynScheme {
     fn sizes(&self) -> (usize, usize, usize);
     /// A closure that performs `op` once on prepared inputs.
     fn prepare(&self, op: Op) -> Box<dyn FnMut()>;
+    /// A closure that batch-verifies `n` signatures by `n` different keys, or `None` if the
+    /// scheme's implementation has no batch verification.
+    fn prepare_batch(&self, n: usize) -> Option<Box<dyn FnMut()>>;
     /// Sizes match the declared constants, signatures verify, and tampering is rejected.
     fn self_test(&self) -> Result<(), String>;
 }
@@ -480,13 +604,35 @@ impl<S: Scheme + 'static> Wrap<S> {
     fn secret(seed: u64) -> Vec<u8> {
         match S::ID {
             // Little-endian scalars below l ~ 2^446.
-            "decaf448" => secret_bytes(seed, S::SECRET_KEY_LEN, 0x1f, false),
+            "decaf448" | "decaf448 (goldilocks)" => {
+                secret_bytes(seed, S::SECRET_KEY_LEN, 0x1f, false)
+            }
             // An Ed448 secret key is a 57-byte seed, not a scalar.
             "ed448" => secret_bytes(seed, S::SECRET_KEY_LEN, 0xff, true),
             // 66 big-endian bytes below n ~ 2^521.
             "p521" => secret_bytes(seed, S::SECRET_KEY_LEN, 0x00, true),
             _ => secret_bytes(seed, S::SECRET_KEY_LEN, 0x3f, true),
         }
+    }
+
+    fn batch_inputs(n: usize) -> BatchInputs {
+        (0..n)
+            .map(|i| {
+                let sk = S::keygen(&Self::secret(1000 + i as u64));
+                let mut msg = MESSAGE.to_vec();
+                msg[..8].copy_from_slice(&(i as u64).to_le_bytes());
+                let sig = S::sign(&sk, &msg);
+                (S::public_key(&sk), msg, sig)
+            })
+            .collect()
+    }
+
+    fn run_batch(inputs: &BatchInputs) -> Option<bool> {
+        let items: Vec<(&[u8], &[u8], &[u8])> = inputs
+            .iter()
+            .map(|(pk, msg, sig)| (pk.as_slice(), msg.as_slice(), sig.as_slice()))
+            .collect();
+        S::verify_batch(&items)
     }
 }
 
@@ -529,7 +675,18 @@ where
                     std::hint::black_box(&sig)
                 ));
             }),
+            Op::ParsePublicKey => Box::new(move || {
+                assert!(S::parse_public_key(std::hint::black_box(&pk)));
+            }),
         }
+    }
+
+    fn prepare_batch(&self, n: usize) -> Option<Box<dyn FnMut()>> {
+        let inputs = Self::batch_inputs(n);
+        Self::run_batch(&inputs)?;
+        Some(Box::new(move || {
+            assert_eq!(Self::run_batch(std::hint::black_box(&inputs)), Some(true));
+        }))
     }
 
     fn self_test(&self) -> Result<(), String> {
@@ -560,6 +717,21 @@ where
                     return Err("signature accepted for another message".into());
                 }
             }
+            if !S::parse_public_key(&pk) {
+                return Err("public key does not parse".into());
+            }
+        }
+        let mut inputs = Self::batch_inputs(9);
+        match Self::run_batch(&inputs) {
+            None => {}
+            Some(false) => return Err("valid batch rejected".into()),
+            Some(true) => {
+                let last = inputs[6].2.len() - 1;
+                inputs[6].2[last] ^= 1;
+                if Self::run_batch(&inputs) != Some(false) {
+                    return Err("batch with a tampered signature accepted".into());
+                }
+            }
         }
         Ok(())
     }
@@ -578,6 +750,7 @@ pub fn all() -> Vec<Box<dyn DynScheme>> {
         wrap::<Finney384>(),
         wrap::<Bk383>(),
         wrap::<Decaf448>(),
+        wrap::<Decaf448Goldilocks>(),
         wrap::<Ed448>(),
         wrap::<Secp512k1>(),
         wrap::<Finney512>(),
