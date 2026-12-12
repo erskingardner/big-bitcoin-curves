@@ -10,6 +10,7 @@ fn bench(c: &mut Criterion) {
         (Op::Keygen, "keygen"),
         (Op::Sign, "sign"),
         (Op::Verify, "verify"),
+        (Op::ParsePublicKey, "parse_public_key"),
     ] {
         let mut g = c.benchmark_group(name);
         for s in all() {

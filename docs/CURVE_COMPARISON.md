@@ -15,7 +15,7 @@ Curves compared:
 | **secp384k1**, **secp512k1** | Calle (`callebtc`) | [`callebtc/secp384k1`](https://github.com/callebtc/secp384k1), [`callebtc/libsecp512k1`](https://github.com/callebtc/libsecp512k1) | `finneycurves::secp384k1`, `finneycurves::secp512k1` (default features) |
 | **Finney-384**, **Finney-512** | Olaoluwa Osuntokun (roasbeef) | [`roasbeef/finneycurves`](https://github.com/roasbeef/finneycurves) | `finneycurves::finney384`, `finneycurves::finney512` (`--features finney`) |
 | **bk383**, **bk511** | Brandon Black (reardencode) | [`bip-bk-curves`](https://github.com/rbitcoin-org/bips/blob/rbtc/pq-outline/rbtc/bip-bk-curves.md), [`bip-bk-schnorr`](https://github.com/rbitcoin-org/bips/blob/rbtc/pq-outline/rbtc/bip-bk-schnorr.md) (rbitcoin-org/bips, branch `rbtc/pq-outline`) | `finneycurves::bk383`, `finneycurves::bk511` (`--features bk`) |
-| **Decaf448** / **Ed448** | Mike Hamburg; IRTF CFRG | [RFC 9496](https://www.rfc-editor.org/rfc/rfc9496.html), [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html), [RFC 7748](https://www.rfc-editor.org/rfc/rfc7748.html) | [`compare/src/decaf448.rs`](../compare/src/decaf448.rs) (Schnorr over Decaf448); Ed448 from RustCrypto |
+| **Decaf448** / **Ed448** | Mike Hamburg; IRTF CFRG | [RFC 9496](https://www.rfc-editor.org/rfc/rfc9496.html), [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html), [RFC 7748](https://www.rfc-editor.org/rfc/rfc7748.html) | [`compare/src/decaf448/`](../compare/src/decaf448/): BIP-340-style Schnorr over Decaf448 ([`DECAF448_SCHNORR.md`](DECAF448_SCHNORR.md)); Ed448 from RustCrypto |
 | **P-521** | NIST; proposed for Bitcoin on [Delving Bitcoin 3338](https://delvingbitcoin.org/t/design-for-a-bitcoin-cryptography-upgrade/3338) | FIPS 186-5, SEC 2 | RustCrypto `p521`, for reference |
 | secp256k1 (baseline) | SECG; Bitcoin today | SEC 2 | libsecp256k1 and RustCrypto `k256`, for reference |
 
@@ -41,16 +41,19 @@ The bk drafts were still changing on the day of retrieval.
 | Rho security, bits | 191.0 | 191.0 | 190.5 | 222.8 | 255.0 | 255.0 | 254.5 | 260.3 |
 | GLV endomorphism | yes | yes | yes | no | yes | yes | yes | no |
 | Public key / signature, bytes | 48 / 96 | 48 / 96 | 48 / 96 | 56 / 112 | 64 / 128 | 64 / 128 | 64 / 128 | 67 / 132 (ECDSA) |
-| Signature hash | SHA-384 tagged | SHA-384 tagged | SHA-256 `expand_message_xmd` | SHAKE256 (Ed448) | SHA-512 tagged | SHA-512 tagged | SHA-256 `expand_message_xmd` | SHA-512 (ECDSA) |
+| Signature hash | SHA-384 tagged | SHA-384 tagged | SHA-256 `expand_message_xmd` | SHAKE256 tagged (this repo's scheme) | SHA-512 tagged | SHA-512 tagged | SHA-256 `expand_message_xmd` | SHA-512 (ECDSA) |
 | Verify, ÷ libsecp256k1, authors' C or Go code | 2.6× (C) | Go only | 2.2–2.8× (C) | — | 5.0× (C) | Go only | 3.2–3.9× (asm), 4.4–5.1× (C) | — |
-| Verify, ÷ libsecp256k1, this repo's default build | 4.8× | 4.8× | 4.5× | 21.1× | 8.2× | 8.3× | 8.1× | 17.3× (RustCrypto `p521`) |
-| Verify, ÷ k256, same arithmetic in this repo (`bigint` backend) | 6.8× | 6.8× | 6.7× | 12.1× | 13.4× | 13.6× | 13.2× | 10.0× (own field code) |
+| Verify, ÷ libsecp256k1, this repo's default build | 4.8× | 4.8× | 4.5× | 6.1× | 8.2× | 8.3× | 8.1× | 17.5× (RustCrypto `p521`) |
+| Batch verification of 64, per signature, ÷ libsecp256k1 single verify | 4.1× | 4.1× | 4.0× | 4.0× | 7.0× | 7.0× | 7.0× | — |
+| Verify, ÷ k256, crypto-bigint arithmetic (`bigint` backend) | 6.8× | 6.8× | 6.7× | 12.3× ¹ | 13.1× | 13.3× | 13.0× | 10.3× (own field code) |
+
+¹ On `ed448-goldilocks`'s point code, which lacks the precomputed-addition forms the other rows have (section 6.3).
 
 What the measurements show (section 6):
 
 - **Same size, same speed.** When secp384k1, Finney-384 and bk383 run on identical field arithmetic, they sign and verify at the same speed, within 3%. The same holds for the three 512-bit-class curves. The choice of `c`, `b` and `G` does not affect speed, so arguments between these proposals are about rules, encodings and hashing, not performance.
 - **Size does affect speed.** On the same arithmetic, moving from the 384-bit class to the 512-bit class roughly doubles both signing and verification time.
-- **The endomorphism matters for verification.** Decaf448 has no GLV endomorphism. On the same arithmetic it signs only about 16% slower than the 384-bit curves, but it verifies about 1.8× slower than them. That puts its verification close to the 512-bit curves (0.9× their time), although its field is 64 bits smaller.
+- **The endomorphism matters less than expected.** Decaf448 has no GLV endomorphism. With a fiat-crypto special-form field under every curve (the default build), it signs as fast as the 384-bit curves and verifies 1.28× slower than them, 0.74× the time of the 512-bit curves. In batches of 64 or more it verifies as fast per signature as the 384-bit curves. Its golden-ratio field squares cheaply, and complete Edwards additions are cheap, which recovers most of what GLV gives the others ([`DECAF448_SCOPING.md`](DECAF448_SCOPING.md)).
 - **Field form matters more than the curve.** At the same size, generic Montgomery arithmetic signs and verifies about 2× slower than a special-form field. On the default build every curve in this crate has a special-form field, and the three curves of each size are within 5% of each other. Earlier, bk ran here on Montgomery only and measured 2× slower than its peers for that reason alone (section 6.1).
 
 ---
@@ -192,7 +195,7 @@ Quoted text is verbatim from the linked source. Everything else is a close parap
 - **In Bitcoin.** There is no BIP or bips PR.
   - [Delving 3459](https://delvingbitcoin.org/t/simply-modernized-bitcoin-cryptography/3459) (dr-orlovsky) outlines `DECAF448CHECK` and `DECAF448ADD` opcodes for "Decaf448 Schnorrs". It is an outline only, with no specification.
   - Posts [#76](https://delvingbitcoin.org/t/design-for-a-bitcoin-cryptography-upgrade/3338/76), [#100](https://delvingbitcoin.org/t/design-for-a-bitcoin-cryptography-upgrade/3338/100) and [#121](https://delvingbitcoin.org/t/design-for-a-bitcoin-cryptography-upgrade/3338/121) in Delving 3338 suggest Decaf448 or Ed448.
-  - **No Decaf448 Schnorr scheme has been specified, so the one measured here is this repository's own** (section 6.1).
+  - **No Decaf448 Schnorr scheme has been specified, so the one measured here is this repository's own**: BIP-340 moved onto decaf448 with SHAKE256 tagged hashes ([`DECAF448_SCHNORR.md`](DECAF448_SCHNORR.md)). [`DECAF448_SCOPING.md`](DECAF448_SCOPING.md) covers what a production library would take.
 
 ### 3.5 P-521 (Delving Bitcoin 3338)
 
@@ -255,7 +258,7 @@ No curve here has a known attack better than generic rho. The differences are in
 | **secp384k1 / secp512k1** | The selection rule has more author-chosen constraints than the others: single-limb `c`, Babai GLV bounds, embedding-degree thresholds. That is more freedom in the rule, though the result is still deterministic. The challenge hash is SHA-384/512, which Bitcoin does not use in consensus today. | The constraints are public and checkable. The bk rule, applied independently at 512 bits, lands on exactly secp512k1's `p` and `b` (section 3.6), which is good evidence that secp512k1 was not steered. SHA-384/512 gives the full `2λ` challenge space; the cost is a new hash in consensus code. |
 | **Finney-384 / Finney-512** | Uses all 384/512 bits, so there is no spare bit for `y` parity. The Schnorr scheme is explicitly "not a standard". There is no C implementation; only Go and Lean code exist. | The most rigid rule here (`b = 7` fixed, smallest `x` for `G`). The concerns are about maturity and encoding, not the curve. |
 | **bk383 / bk511** | One bit smaller, which costs ½ bit of rho. Keys are full points with parity in the spare top bit, a new encoding: decoders must reject non-canonical `x` and the identity. Hashing is SHA-256 only, so message and challenge collisions are bounded at `2^128`. The bk383 embedding-degree claim is only partly verified here, because a large factor of `n − 1` is unfactored. | The ½ bit is negligible. This repository's decoder accepts exactly one encoding per point. The authors' answer to the `2^128` bound is that sighashes, txids and Merkle roots already stop at `2^128`. Calle argues the opposite (section 3.1). The embedding degree is enormous either way. |
-| **Decaf448** | Cofactor 4 is hidden behind the Decaf encoding, which is more complex to implement than a prime-order curve. Ed448 itself has cofactor pitfalls (cofactored versus cofactorless verification) and RFC 8032 key clamping, which conflicts with BIP32-style tweaking. There is no GLV, so verification is slow. No Bitcoin Schnorr scheme exists for it. | It passes every SafeCurves criterion, with complete formulas and no CM structure. Its security level (222.8 bits) sits between the two `j = 0` classes. The risks are integration and speed, not the group. |
+| **Decaf448** | Cofactor 4 is hidden behind the Decaf encoding, which is more complex to implement than a prime-order curve. Ed448 itself has cofactor pitfalls (cofactored versus cofactorless verification) and RFC 8032 key clamping, which conflicts with BIP32-style tweaking. There is no GLV: a single verification costs 1.3× the 384-bit curves, though batch verification costs the same. No Bitcoin Schnorr scheme exists for it; this repository's strawman is in [`DECAF448_SCHNORR.md`](DECAF448_SCHNORR.md). | It passes every SafeCurves criterion, with complete formulas and no CM structure. Its security level (222.8 bits) sits between the two `j = 0` classes. The risks are integration and speed, not the group. |
 | **P-521** | `b` is SHA-1 of a 20-byte seed. In October 2026 Anthropic traced that seed to C's `lrand48` generator seeded with the Unix timestamp 1997-08-08 01:12:04, candidate 1136 of that run ([ECDSA curve origins](https://www.anthropic.com/research/ecdsa-curve-origins)). How the generator `G` was chosen is still unknown. Its twist has only 230 bits of security. There is no endomorphism, and it uses 66-byte encodings. Its ECDSA ecosystem has real nonce-bias failures: PuTTY's CVE-2024-31497 reduced a 512-bit hash modulo the 521-bit order and leaked keys. | The seed is now explained, and Anthropic concludes it "makes us more confident the curves were chosen without any backdoors". It is not a break. One gap remains: NIST may have passed over some earlier qualifying candidates; Anthropic shows this for P-256, P-224 and the ANSI curves, with criteria it does not know. Too few were skipped for a weak curve to have been selected deliberately. The Delving proposal relies on the same finding ("exceedingly unlikely"). The twist matters only without point validation. The nonce issue is an implementation trap, and a Schnorr scheme with full-width nonces would avoid it. |
 
 ---
@@ -288,21 +291,24 @@ Because bk keeps the `y` parity, it can encode a full point in the same 48 or 64
 - **One interface for every scheme.** Each scheme implements one `Scheme` trait in [`compare/src/lib.rs`](../compare/src/lib.rs):
   - keygen: parse a secret key and derive the public key;
   - sign;
-  - verify: parse the public key and the signature, then verify.
-- **Self-test.** Every scheme first passes a self-test: sizes, round trips, and rejection of tampered signatures and wrong messages.
-- **What a measurement is.** All schemes sign the same 32-byte message with all-zero auxiliary randomness. Each figure is the median of 31 rounds, and each round lasts about 20 ms.
+  - verify: parse the public key and the signature, then verify;
+  - decode a public key alone;
+  - batch verification, for the schemes whose implementation has it: parse every key and signature, then verify `n` signatures by `n` different keys.
+- **Self-test.** Every scheme first passes a self-test: sizes, round trips, rejection of tampered signatures and wrong messages, and a batch with one tampered signature.
+- **What a measurement is.** All schemes sign the same 32-byte message with all-zero auxiliary randomness. Each figure is the best of three medians of 31 rounds, and each round lasts about 20 ms. Taking the best of three keeps background load on a desktop machine out of the tables.
 - **Implementations:**
   - **secp256k1**: libsecp256k1 at commit `6e2c8bc`, through `secp256k1-sys` 0.14.1, on one context that is randomized once, as Bitcoin Core does. The safe `rust-secp256k1` 0.33 API re-randomizes its context on every keypair creation and signature. That doubles the cost of signing, so it is not used.
   - **secp256k1 (k256)**: RustCrypto `k256` 0.14.0. It is in the table because the other curves run in Rust.
   - **secp384k1, Finney-384, bk383, secp512k1, Finney-512, bk511**: this crate. secp384k1 and Finney use BIP-340-style Schnorr with the upstream tags. bk uses `bip-bk-schnorr` and passes all 32 of the spec's test vectors ([`tests/suite/bk_vectors.rs`](../tests/suite/bk_vectors.rs)).
-  - **Decaf448**: [`compare/src/decaf448.rs`](../compare/src/decaf448.rs), a BIP-340-shaped Schnorr signature over RustCrypto `ed448-goldilocks` 0.14.0-pre.15.
-    - Signature: `R ‖ s`, 56 + 56 bytes.
-    - Hashing: SHAKE256 with length-prefixed tags.
-    - Signing: a radix-16 fixed-base comb.
-    - Verification: interleaved width-8/width-5 wNAF.
+  - **Decaf448**: [`compare/src/decaf448/`](../compare/src/decaf448/), BIP-340-style Schnorr as specified in [`DECAF448_SCHNORR.md`](DECAF448_SCHNORR.md).
+    - Signature: `R ‖ s`, 56 + 56 bytes. Hashing: SHAKE256 in BIP-340's tagged-hash construction.
+    - It is checked against 21 vectors from an independent Python reference ([`compare/reference/decaf448_schnorr.py`](../compare/reference/decaf448_schnorr.py)), against RFC 9496's decaf448 vectors, and against `ed448-goldilocks` on random and edge-case scalars.
+    - The same algorithms run on two backends. **decaf448**: fiat-crypto's `p448_solinas_64` field (the same generator as this crate's special-form fields) and this repository's point code. **decaf448 (goldilocks)**: RustCrypto `ed448-goldilocks` 0.14.0-pre.15's field and point code.
+    - The algorithms copy the precomputation sizes of this crate. Signing uses the same 8-accumulator fixed-base layout as `mul_base_ct`, with 120 table points. Verification is interleaved width-5 w-NAF for `G` and `P`. Batch verification uses Strauss passes of 4 signatures, as `verify_batch` does.
     - **No Decaf448 Schnorr scheme has been specified, so this is a construction for measurement only.**
-    - Decaf448 and Ed448 are sensitive to the `hybrid-array` version. With 0.4.16 instead of 0.4.15 both run about 6% faster. The compare crate pins 0.4.15, the version the library's lockfile has, so that the finneycurves rows measure exactly the code the library's tests run (`scripts/check-lockfiles.py`).
-  - **Ed448**: RustCrypto `ed448-goldilocks` 0.14.0-pre.15, as shipped. Its scalar multiplication is plain double-and-add, so it measures that crate, not the curve. The Decaf448 row shows what better scalar multiplication buys on the same field and point code.
+    - Decaf448's timings move by up to 10% with code placement (which binary calls the code, how the field multiplication is inlined). The `finneycurves` rows move by about 3%. [`DECAF448_SCOPING.md`](DECAF448_SCOPING.md) section 1.5 has the details.
+    - The goldilocks backend and Ed448 are sensitive to the `hybrid-array` version. With 0.4.16 instead of 0.4.15 both run about 6% faster. The compare crate pins 0.4.15, the version the library's lockfile has, so that the finneycurves rows measure exactly the code the library's tests run (`scripts/check-lockfiles.py`).
+  - **Ed448**: RustCrypto `ed448-goldilocks` 0.14.0-pre.15, as shipped. Its scalar multiplication is plain double-and-add, so it measures that crate, not the curve. The decaf448 (goldilocks) row runs this repository's algorithms on the same field and point code.
   - **P-521**: RustCrypto `p521` 0.14.1 ECDSA, with RFC 6979 nonces and SHA-512, as shipped (generic scalar multiplication, no fixed-base table).
 - **Machine.** Apple M4 Max, `rustc 1.100.1`, release profile. Raw output is in [`compare/results/`](../compare/results/).
 
@@ -330,37 +336,55 @@ fiat-crypto's `unsaturated-solinas` generator provides the rest for the other cu
 
 Before those helpers existed, bk ran on Montgomery arithmetic on the default build and measured about 2× slower (bk383 sign/verify 81.9/152.3 µs, bk511 154.1/293.5 µs). That was a gap in this repository's arithmetic, not a property of the curves.
 
-`ed448-goldilocks` does its field arithmetic with crypto-bigint's generic Montgomery type (`ConstMontyType<U448>`), so the `bigint` backend is the like-for-like comparison with Decaf448 and Ed448.
+`ed448-goldilocks` does its field arithmetic with crypto-bigint's generic Montgomery type (`ConstMontyType<U448>`), so the `bigint` backend is the like-for-like comparison with the decaf448 (goldilocks) and Ed448 rows. The decaf448 row's fiat-crypto p448 field is the same kind of field as the default build's, so the default build is the like-for-like comparison for it.
 
 ### 6.2 Default build (fastest arithmetic each curve has here)
 
-| curve | keygen (µs) | sign (µs) | verify (µs) | sign ÷ libsecp256k1 | verify ÷ libsecp256k1 | sign ÷ k256 | verify ÷ k256 |
-|---|--:|--:|--:|--:|--:|--:|--:|
-| secp256k1 (libsecp256k1) | 7.9 | 8.6 | 16.4 | 1.00× | 1.00× | 0.34× | 0.57× |
-| secp256k1 (k256) | 24.9 | 25.6 | 28.5 | 2.98× | 1.74× | 1.00× | 1.00× |
-| secp384k1 | 40.8 | 41.6 | 77.9 | 4.82× | 4.76× | 1.62× | 2.73× |
-| Finney-384 | 40.7 | 41.6 | 78.0 | 4.83× | 4.77× | 1.62× | 2.74× |
-| bk383 | 40.5 | 41.4 | 74.3 | 4.81× | 4.54× | 1.62× | 2.61× |
-| Decaf448 (this repo's Schnorr) | 103.3 | 105.3 | 345.0 | 12.21× | 21.08× | 4.10× | 12.11× |
-| Ed448 (as shipped) | 265.9 | 276.0 | 708.0 | 32.02× | 43.25× | 10.76× | 24.85× |
-| secp512k1 | 71.5 | 72.2 | 134.5 | 8.38× | 8.21× | 2.82× | 4.72× |
-| Finney-512 | 71.0 | 72.1 | 136.0 | 8.36× | 8.31× | 2.81× | 4.77× |
-| bk511 | 70.3 | 71.5 | 132.0 | 8.30× | 8.07× | 2.79× | 4.63× |
-| P-521 ECDSA (as shipped) | 258.2 | 275.4 | 284.0 | 31.96× | 17.35× | 10.74× | 9.97× |
+| curve | keygen (µs) | sign (µs) | verify (µs) | sign ÷ libsecp256k1 | verify ÷ libsecp256k1 | sign ÷ k256 | verify ÷ k256 | decode a public key (µs) |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|
+| secp256k1 (libsecp256k1) | 8.0 | 8.7 | 16.5 | 1.00× | 1.00× | 0.34× | 0.58× | 2.34 |
+| secp256k1 (k256) | 25.2 | 25.5 | 28.6 | 2.93× | 1.74× | 1.00× | 1.00× | 3.31 |
+| secp384k1 | 41.1 | 41.9 | 78.3 | 4.81× | 4.76× | 1.64× | 2.74× | 5.50 |
+| Finney-384 | 41.0 | 41.6 | 78.3 | 4.78× | 4.76× | 1.63× | 2.74× | 5.37 |
+| bk383 | 40.4 | 41.6 | 74.8 | 4.77× | 4.54× | 1.63× | 2.62× | 5.39 |
+| Decaf448 (this repo's Schnorr, fiat-crypto field) | 41.1 | 42.9 | 100.6 | 4.92× | 6.11× | 1.68× | 3.52× | 7.46 |
+| Decaf448 (same algorithms, `ed448-goldilocks`) | 120.9 | 123.0 | 359.8 | 14.11× | 21.86× | 4.82× | 12.59× | 26.19 |
+| Ed448 (as shipped) | 266.5 | 287.4 | 714.0 | 32.96× | 43.37× | 11.26× | 24.98× | 95.27 |
+| secp512k1 | 71.8 | 72.4 | 135.4 | 8.31× | 8.22× | 2.84× | 4.74× | 10.77 |
+| Finney-512 | 71.8 | 72.8 | 136.8 | 8.36× | 8.31× | 2.85× | 4.78× | 10.76 |
+| bk511 | 71.0 | 72.2 | 133.6 | 8.28× | 8.11× | 2.83× | 4.67× | 10.78 |
+| P-521 ECDSA (as shipped) | 260.7 | 275.5 | 287.3 | 31.60× | 17.45× | 10.79× | 10.05× | 10.05 |
+
+Batch verification, in µs per signature, for each batch size. libsecp256k1, `k256`, Ed448 and P-521 have no batch verification in the versions measured.
+
+| curve | single verify | 4 | 16 | 64 | 256 | 256 ÷ single |
+|---|--:|--:|--:|--:|--:|--:|
+| secp384k1 | 78.3 | 69.5 | 67.0 | 67.4 | 67.6 | 0.86× |
+| Finney-384 | 78.3 | 68.7 | 66.8 | 67.3 | 67.4 | 0.86× |
+| bk383 | 74.8 | 67.0 | 66.0 | 65.9 | 65.6 | 0.88× |
+| Decaf448 (fiat-crypto field) | 100.6 | 76.2 | 66.8 | 65.3 | 65.3 | 0.65× |
+| Decaf448 (`ed448-goldilocks`) | 359.8 | 258.2 | 215.6 | 205.8 | 204.6 | 0.57× |
+| secp512k1 | 135.4 | 118.7 | 115.8 | 116.2 | 115.6 | 0.85× |
+| Finney-512 | 136.8 | 117.0 | 115.3 | 115.1 | 116.0 | 0.85× |
+| bk511 | 133.6 | 117.2 | 115.0 | 115.4 | 115.1 | 0.86× |
+
+The report also times field multiplication and squaring. p448 multiplies in 22.3 ns and squares in 16.4 ns, against 20.4/21.6 ns for secp384k1's field and 25.8/25.3 ns for secp512k1's ([`compare/results/apple-m4-max-default.md`](../compare/results/apple-m4-max-default.md)).
 
 ### 6.3 Same arithmetic for every curve
 
-These are the `bigint` build's numbers. Every curve in this crate, and Decaf448 and Ed448, does its field arithmetic with crypto-bigint Montgomery here.
+These are the `bigint` build's numbers. Every curve in this crate, the decaf448 (goldilocks) row and Ed448 do their field arithmetic with crypto-bigint Montgomery here.
 
 | curve | sign (µs) | verify (µs) | sign ÷ k256 | verify ÷ k256 |
 |---|--:|--:|--:|--:|
-| secp384k1 | 91.0 | 191.8 | 3.57× | 6.77× |
-| Finney-384 | 90.9 | 192.4 | 3.57× | 6.79× |
-| bk383 | 91.6 | 189.9 | 3.59× | 6.71× |
-| Decaf448 | 105.9 | 343.2 | 4.16× | 12.12× |
-| secp512k1 | 174.0 | 381.0 | 6.83× | 13.45× |
-| Finney-512 | 172.0 | 384.0 | 6.75× | 13.56× |
-| bk511 | 173.2 | 373.3 | 6.80× | 13.18× |
+| secp384k1 | 92.2 | 194.4 | 3.53× | 6.77× |
+| Finney-384 | 92.1 | 194.4 | 3.53× | 6.76× |
+| bk383 | 91.5 | 191.0 | 3.51× | 6.65× |
+| Decaf448 (`ed448-goldilocks`) | 128.8 | 354.6 | 4.94× | 12.34× |
+| secp512k1 | 171.7 | 376.8 | 6.58× | 13.11× |
+| Finney-512 | 172.1 | 381.1 | 6.60× | 13.26× |
+| bk511 | 175.9 | 374.4 | 6.74× | 13.03× |
+
+On this build Decaf448 verifies 1.8× slower than the 384-bit curves. That overstates the curve's cost. The row can only use `ed448-goldilocks`'s public point operations, which have no precomputed-addition forms and no cheaper doubling runs, while this crate adds precomputed affine points. This build therefore compares point code as well as curves. With fiat-crypto special-form fields under every curve (section 6.2), the gap is 1.28×.
 
 The `fiat` build gives the same picture: within each size class the three `j = 0` curves land within 3% of each other. Its full table is in [`compare/results/apple-m4-max-fiat.md`](../compare/results/apple-m4-max-fiat.md).
 
@@ -382,7 +406,7 @@ These figures were not reproduced here. They are lower than the ratios in sectio
 - **bk's spare bit costs nothing in speed.** It makes the prime one bit short of the byte boundary, which only changes how the limb helpers are written. In exchange, keys are full points with the parity carried inside the 48 or 64 bytes.
 - **Verification cost scales with width and the endomorphism.**
   - Going from 384 to 512 bits roughly doubles the cost on equal arithmetic.
-  - Decaf448 is in between in size. Without GLV it verifies 1.8× slower than the 384-bit curves, close to the 512-bit ones.
+  - Decaf448 is in between in size. Without GLV it verifies 1.28× slower than the 384-bit curves on the default build, and as fast per signature in batches.
   - P-521 has neither GLV nor a fixed-base table in the implementation measured here.
 - **Ratios against libsecp256k1 depend on the implementation as much as on the curve.** For a consensus weight, the relevant ratio is the one measured with the implementation a node would actually run. That is the reason the bk authors measured libbkcurves against Bitcoin Core's libsecp256k1 build when they set their weights.
 
@@ -395,7 +419,7 @@ These figures were not reproduced here. They are lower than the ratios in sectio
 | secp384k1, secp512k1 | primality certificates replayed; GLV proofs in Lean ([`verification/`](../verification/README.md)) | live, bit for bit, against Calle's C ([`scripts/crosscheck-c.sh`](../scripts/crosscheck-c.sh)) | Schnorr, Taproot tweak, ECDH, ElligatorSwift, MuSig2 |
 | Finney-384, Finney-512 | same | live against roasbeef's Go ([`scripts/crosscheck-go.sh`](../scripts/crosscheck-go.sh)) | same |
 | bk383, bk511 | the bk certificates replayed under PARI/GP; selection rule rerun independently; every constant recomputed ([`verification/compare_curves.py`](../verification/compare_curves.py)) | all 32 `bip-bk-schnorr` test vectors ([`vectors/bk_schnorr_upstream.csv`](../vectors/bk_schnorr_upstream.csv)) | `bip-bk-schnorr` signing, verification, batch verification |
-| Decaf448 | from the RFC; not re-proven | the windowed scalar multiplications are tested against the crate's own `*` | this repository's measurement-only Schnorr |
+| Decaf448 | from the RFC; not re-proven | RFC 9496 vectors; scalar multiplications against `ed448-goldilocks`; 21 signature vectors from an independent Python reference ([`compare/vectors/decaf448_schnorr_v1.csv`](../compare/vectors/decaf448_schnorr_v1.csv)) | this repository's BIP-340-style Schnorr and batch verification, for measurement ([`DECAF448_SCHNORR.md`](DECAF448_SCHNORR.md)) |
 
 Not yet done for bk:
 
