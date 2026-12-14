@@ -265,6 +265,9 @@
       <tbody id="main-body"></tbody>
     </table>
   </div>
+  <div class="meta-note" style="margin-top: 8px;">
+    <strong>Batch 256/sig:</strong> all Schnorr curves support batch verification in principle; <code>&mdash;</code> on <code>libsecp256k1</code>, <code>libbkcurves</code>, and <code>callebtc</code> means their C library does not expose a public batch-verify API. ECDSA and SHRINCS cannot be algebraically batch-verified.
+  </div>
 
   <!-- 2. THREE KOBLITZ PROPOSALS -->
   <div class="section-head">
