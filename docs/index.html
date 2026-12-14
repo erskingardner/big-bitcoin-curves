@@ -376,17 +376,17 @@
         </tr>
         <tr>
           <td class="name">Keygen / Sign</td>
-          <td><strong>65.7 &micro;s</strong> / <strong>66.7 &micro;s</strong></td>
-          <td>80.3 &micro;s / 87.4 &micro;s</td>
+          <td><strong>47.2 &micro;s</strong> / <strong>49.6 &micro;s</strong></td>
+          <td>79.9 &micro;s / 86.7 &micro;s</td>
         </tr>
         <tr>
           <td class="name">Single verify</td>
-          <td>254.2 &micro;s (CT scalar mul; vartime not yet added)</td>
-          <td><strong>173.4 &micro;s</strong> (<code>s2n-bignum</code> asm)</td>
+          <td><strong>119.8 &micro;s</strong> (7.27&times; <code>libsecp256k1</code>)</td>
+          <td>172.7 &micro;s (<code>s2n-bignum</code> asm)</td>
         </tr>
         <tr>
           <td class="name">Batch verify (256)</td>
-          <td><span class="hi">65.1 &micro;s/sig</span> (0.26&times; single)</td>
+          <td><span class="hi">44.3 &micro;s/sig</span> (0.37&times; single)</td>
           <td class="muted">Not supported (ECDSA is non-linear)</td>
         </tr>
         <tr>
@@ -463,8 +463,8 @@ const ROWS = [
   { id: "secp512k1 (Rust)", impl: "finneycurves (Rust)", t: "k", def: false, pk: 64, sig: 128, sign: 70.0, ver: 135.2, batch: 117.6 },
   { id: "finney512", impl: "finneycurves (Rust)", t: "k", def: false, pk: 64, sig: 128, sign: 70.8, ver: 140.1, batch: 127.2 },
   { id: "bk511", impl: "libbkcurves (C)", t: "k", def: true, pk: 64, sig: 128, sign: 38.7, ver: 59.9, batch: null },
-  { id: "p521-schnorr", impl: "p521-schnorr (C)", t: "nist", def: true, pk: 66, sig: 132, sign: 66.7, ver: 254.2, batch: 65.1 },
-  { id: "p521 (ECDSA)", impl: "AWS-LC (C + asm)", t: "nist", def: true, pk: 67, sig: 132, sign: 87.4, ver: 173.4, batch: null },
+  { id: "p521-schnorr", impl: "p521-schnorr (C)", t: "nist", def: true, pk: 66, sig: 132, sign: 49.6, ver: 119.8, batch: 44.3 },
+  { id: "p521 (ECDSA)", impl: "AWS-LC (C + asm)", t: "nist", def: true, pk: 67, sig: 132, sign: 86.7, ver: 172.7, batch: null },
   { id: "shrincs (stateful q=0)", impl: "shrincs-cpp (C++)", t: "pq", def: true, pk: 32, sig: 324, sign: 32545.4, ver: 77.2, batch: null },
   { id: "shrincs (stateless)", impl: "shrincs-cpp (C++)", t: "pq", def: true, pk: 32, sig: 3680, sign: 323579.1, ver: 321.7, batch: null }
 ];

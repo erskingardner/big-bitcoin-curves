@@ -5,7 +5,7 @@ Pinned upstreams:
 - `callebtc/libsecp512k1` @ `640118faa3d8931f16cd09d5de92882bbd5c8466`
 - `rbitcoin-org/libbkcurves` @ `f32d7f9060f58e23e572ff1559c9e828f8a3c192`
 - `erskingardner/bitcoin-decaf-rs` @ `a70676330fb80649299ec5ae2cfb462fe84fe881`
-- `erskingardner/p521-schnorr` @ `71ab69b1448365153469bbb1790ebcfac4a953cb`
+- `erskingardner/p521-schnorr` @ `ab94f29629ed9475eed9a86a9d8645d2d258e601`
 - `BlockstreamResearch/shrincs-cpp` @ `7643d9530c568f8671b21b9502e51bd9722b2e8d`
 
 CPU: Apple M4 Max (ARM64, macOS); finneycurves field backend: `solinas`; best of three medians.
@@ -43,8 +43,8 @@ CPU: Apple M4 Max (ARM64, macOS); finneycurves field backend: `solinas`; best of
 | secp512k1 (Rust) | 70.8 | 69.6 | 133.8 | 8.09× | 8.17× | 2.73× | 4.74× | 10.72 |
 | finney512 | 68.1 | 69.1 | 135.9 | 8.04× | 8.30× | 2.71× | 4.82× | 10.71 |
 | bk511 | 34.7 | 37.7 | 57.1 | 4.38× | 3.49× | 1.48× | 2.02× | 7.00 |
-| p521-schnorr | 63.9 | 66.6 | 266.4 | 7.74× | 16.27× | 2.61× | 9.44× | 6.46 |
-| p521 (ECDSA) | 80.3 | 87.4 | 173.4 | 10.06× | 10.37× | 3.29× | 6.07× | 1.06 |
+| p521-schnorr | 47.2 | 49.6 | 119.8 | 5.76× | 7.27× | 1.95× | 4.20× | 6.79 |
+| p521 (ECDSA) | 79.9 | 86.7 | 172.7 | 10.07× | 10.49× | 3.40× | 6.05× | 1.14 |
 | shrincs (stateful, q=0) | 70859.1 | 32193.4 | 76.1 | 3744.41× | 4.65× | 1262.84× | 2.70× | 0.00 |
 | shrincs (stateless) | 70773.9 | 315413.5 | 319.4 | 36685.75× | 19.51× | 12372.59× | 11.31× | 0.00 |
 
@@ -55,7 +55,7 @@ CPU: Apple M4 Max (ARM64, macOS); finneycurves field backend: `solinas`; best of
 | decaf448 | 79.7 | 104.9 | 70.0 | 52.7 | 43.3 | 0.54× |
 | secp512k1 (Rust) | 133.8 | 118.8 | 115.5 | 114.2 | 115.0 | 0.86× |
 | finney512 | 135.9 | 117.2 | 116.3 | 117.5 | 114.9 | 0.85× |
-| p521-schnorr | 266.4 | 248.9 | 137.2 | 87.8 | 65.0 | 0.24× |
+| p521-schnorr | 119.8 | 75.2 | 59.1 | 57.0 | 44.3 | 0.37× |
 
 | field | multiply (ns) | square (ns) | multiply ÷ 384-bit |
 |---|--:|--:|--:|
