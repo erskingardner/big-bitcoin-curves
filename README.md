@@ -1,8 +1,10 @@
 # big-bitcoin-curves
 
-A side-by-side comparison repository and benchmark harness for the larger elliptic curve proposals in Bitcoin's cryptography-upgrade discussion.
+A side-by-side comparison repository and benchmark harness for the larger elliptic curve and post-quantum signature proposals in Bitcoin's cryptography-upgrade discussion.
 
 Instead of re-implementing every proposal from scratch, the harness pulls in the **canonical upstream implementations** (pinned to exact commits) and runs every candidate through one common interface ([`crates/harness/src/lib.rs`](crates/harness/src/lib.rs)): same message, same timing loop, same self-tests.
+
+A standalone visual overview comparing all curves, Koblitz trade-offs, sizes, and multi-machine timings is in [`docs/index.html`](docs/index.html).
 
 | Candidate | Proposed by | Canonical implementation in harness |
 |---|---|---|
@@ -11,60 +13,62 @@ Instead of re-implementing every proposal from scratch, the harness pulls in the
 | **bk383**, **bk511** | Brandon Black | [`rbitcoin-org/libbkcurves`](https://github.com/rbitcoin-org/libbkcurves) (C) |
 | **Decaf448** | Mike Hamburg / CFRG | [`erskingardner/bitcoin-decaf-rs`](https://github.com/erskingardner/bitcoin-decaf-rs) (Rust) |
 | **P-521 Schnorr** | NIST / Delving Bitcoin | [`erskingardner/p521-schnorr`](https://github.com/erskingardner/p521-schnorr) (C) |
+| **SHRINCS** (stateful & stateless) | Jonas Nick / Tim Ruffing (Blockstream) | [`BlockstreamResearch/shrincs-cpp`](https://github.com/BlockstreamResearch/shrincs-cpp) (C++, `SHRINCS_B32`) |
 | **Baselines** | — | `libsecp256k1` (C, `secp256k1-sys`), RustCrypto `k256`, `ed448-goldilocks`, `p521` ECDSA |
 
-All of these curves fall to Shor's algorithm. Each proposal uses a larger curve as a classical security hedge, typically alongside a hash-based post-quantum signature.
+All of the elliptic-curve candidates fall to Shor's algorithm and are proposed as classical security hedges (typically alongside a hash-based post-quantum scheme like SHRINCS).
 
 ---
 
-## Parameters at a glance
+## Sizes & parameters at a glance
 
-| | secp384k1 | Finney-384 | bk383 | Decaf448 | secp512k1 | Finney-512 | bk511 | P-521 Schnorr |
-|---|---|---|---|---|---|---|---|---|
-| Curve | `y² = x³ + 10` | `y² = x³ + 7` | `y² = x³ + 14` | Edwards, `d = −39081` | `y² = x³ + 3` | `y² = x³ + 7` | `y² = x³ + 3` | `y² = x³ − 3x + b` |
-| Field prime | `2^384 − 25454517` | `2^384 − 225114369` | `2^383 − 1694677` | `2^448 − 2^224 − 1` | `2^512 − 115401765` | `2^512 − 314258493` | `2^511 − 66464101` | `2^521 − 1` |
-| Prime group order | 384 bits | 384 bits | 383 bits | 446 bits | 512 bits | 512 bits | 511 bits | 521 bits |
-| Rho security | `2^191.0` | `2^191.0` | `2^190.5` | `2^222.8` | `2^255.0` | `2^255.0` | `2^254.5` | `2^260.3` |
-| GLV endomorphism | yes | yes | yes | no | yes | yes | yes | no |
-| Public key | 48 B (x-only) | 48 B (x-only) | 48 B (x + parity bit) | 56 B | 64 B (x-only) | 64 B (x-only) | 64 B (x + parity bit) | 66 B (x-only) |
-| Signature | 96 B | 96 B | 96 B | 112 B | 128 B | 128 B | 128 B | 132 B |
-| Signature hash | SHA-384 | SHA-384 | Paired SHA-256 | SHAKE256 | SHA-512 | SHA-512 | Paired SHA-256 | SHAKE256 |
+| | secp256k1 | secp384k1 | Finney-384 | bk383 | Decaf448 | secp512k1 | Finney-512 | bk511 | P-521 Schnorr | SHRINCS (stateful q=0) | SHRINCS (stateless) |
+|---|---|---|---|---|---|---|---|---|---|---|---|
+| Family | `j=0` Koblitz | `j=0` Koblitz | `j=0` Koblitz | `j=0` Koblitz | Edwards (Decaf) | `j=0` Koblitz | `j=0` Koblitz | `j=0` Koblitz | Prime Weierstrass | Hash-based PQ | Hash-based PQ |
+| Security | ~128-bit | ~191-bit | ~191-bit | ~190.5-bit | ~223-bit | ~255-bit | ~255-bit | ~254.5-bit | ~260-bit | 128-bit PQ | 128-bit PQ |
+| Public key | 32 B | 48 B | 48 B | 48 B | 56 B | 64 B | 64 B | 64 B | 66 B | 32 B | 32 B |
+| Signature | 64 B | 96 B | 96 B | 96 B | 112 B | 128 B | 128 B | 128 B | 132 B | 324 B (+16 B/q) | 3,680 B |
+| Hash | SHA-256 | SHA-384 | SHA-384 | Paired SHA-256 | SHAKE256 | SHA-512 | SHA-512 | Paired SHA-256 | SHAKE256 | SHA-256 | SHA-256 |
 
 ---
 
-## Benchmarks (Apple M4 Max)
+## Benchmarks (Apple M4 Max vs. Intel Core i9-10850K)
 
-Measured with `cargo run --release --bin report` (best of three medians of 31 rounds; `finneycurves` on its default `solinas` field backend; full snapshot in [`results/apple-m4-max-canonical.md`](results/apple-m4-max-canonical.md)).
+Measured with `cargo run --release --bin report` on both machines:
+- **Apple M4 Max** (ARM64, macOS, hardware SHA-256) — [`results/apple-m4-max-canonical.md`](results/apple-m4-max-canonical.md)
+- **Intel Core i9-10850K @ 3.60 GHz** (x86_64, Debian 13 Linux, no SHA-NI) — [`results/intel-i9-10850k-canonical.md`](results/intel-i9-10850k-canonical.md)
 
-### Single operations
+### Single operations (sizes + timings side by side)
 
-| curve | implementation | keygen (µs) | sign (µs) | verify (µs) | sign ÷ libsecp256k1 | verify ÷ libsecp256k1 | decode pk (µs) |
-|---|---|--:|--:|--:|--:|--:|--:|
-| secp256k1 | `libsecp256k1` (C) | 8.0 | 8.6 | 16.5 | 1.00× | 1.00× | 2.45 |
-| secp256k1 (k256) | RustCrypto `k256` (Rust) | 25.4 | 25.7 | 28.8 | 2.98× | 1.74× | 3.33 |
-| **secp384k1 (C)** | `callebtc/secp384k1` (C) | 17.6 | 18.3 | 40.2 | 2.12× | 2.44× | 5.49 |
-| secp384k1 (Rust) | `finneycurves` (Rust) | 38.7 | 39.3 | 78.0 | 4.56× | 4.73× | 5.47 |
-| **finney384** | `finneycurves` (Rust) | 38.8 | 39.1 | 78.1 | 4.54× | 4.74× | 5.36 |
-| **bk383** | `rbitcoin-org/libbkcurves` (C) | 18.1 | 21.1 | 33.9 | 2.44× | 2.05× | 4.28 |
-| **decaf448** | `erskingardner/bitcoin-decaf-rs` (Rust) | 49.7 | 51.3 | 79.2 | 5.95× | 4.80× | 7.10 |
-| ed448 | RustCrypto `ed448-goldilocks` (Rust) | 265.2 | 276.7 | 715.2 | 32.08× | 43.37× | 95.69 |
-| **secp512k1 (C)** | `callebtc/libsecp512k1` (C) | 31.2 | 31.9 | 72.4 | 3.70× | 4.39× | 8.08 |
-| secp512k1 (Rust) | `finneycurves` (Rust) | 70.8 | 69.1 | 134.1 | 8.01× | 8.13× | 10.74 |
-| **finney512** | `finneycurves` (Rust) | 68.1 | 69.0 | 135.1 | 8.01× | 8.19× | 10.65 |
-| **bk511** | `rbitcoin-org/libbkcurves` (C) | 34.6 | 37.9 | 57.6 | 4.39× | 3.49× | 6.99 |
-| **p521-schnorr** | `erskingardner/p521-schnorr` (C) | 63.4 | 66.9 | 251.2 | 7.75× | 15.24× | 6.46 |
-| p521 | RustCrypto `p521` ECDSA (Rust) | 247.6 | 261.5 | 270.2 | 30.32× | 16.39× | 10.05 |
+| scheme | impl | pk / sig | M4 Max sign | M4 Max verify | M4 ÷ secp256k1 | i9-10850K sign | i9-10850K verify | i9 ÷ secp256k1 |
+|---|---|--:|--:|--:|--:|--:|--:|--:|
+| secp256k1 | `libsecp256k1` (C) | 32 / 64 B | 8.6 µs | 16.4 µs | 1.00× | 14.4 µs | 29.7 µs | 1.00× |
+| secp256k1 (k256) | `k256` (Rust) | 32 / 64 B | 25.5 µs | 28.2 µs | 1.72× | 48.2 µs | 54.9 µs | 1.85× |
+| **secp384k1 (C)** | `callebtc` (C) | 48 / 96 B | 18.1 µs | 40.4 µs | 2.46× | 34.9 µs | 78.2 µs | 2.63× |
+| secp384k1 (Rust) | `finneycurves` (Rust) | 48 / 96 B | 39.6 µs | 78.1 µs | 4.77× | 69.6 µs | 115.2 µs | 3.87× |
+| **finney384** | `finneycurves` (Rust) | 48 / 96 B | 39.4 µs | 78.2 µs | 4.78× | 69.4 µs | 115.6 µs | 3.89× |
+| **bk383** | `libbkcurves` (C) | 48 / 96 B | 21.2 µs | 33.6 µs | 2.05× | 37.0 µs | 63.5 µs | 2.13× |
+| **decaf448** | `bitcoin-decaf` (Rust) | 56 / 112 B | 51.2 µs | 79.7 µs | 4.87× | 102.7 µs | 183.0 µs | 6.16× |
+| ed448 | `ed448-goldilocks` (Rust) | 57 / 114 B | 276.6 µs | 709.6 µs | 43.34× | 443.9 µs | 1,119.0 µs | 37.63× |
+| **secp512k1 (C)** | `callebtc` (C) | 64 / 128 B | 32.0 µs | 72.2 µs | 4.41× | 61.8 µs | 145.4 µs | 4.89× |
+| secp512k1 (Rust) | `finneycurves` (Rust) | 64 / 128 B | 69.6 µs | 133.8 µs | 8.17× | 131.6 µs | 223.2 µs | 7.51× |
+| **finney512** | `finneycurves` (Rust) | 64 / 128 B | 69.1 µs | 135.9 µs | 8.30× | 131.8 µs | 225.2 µs | 7.57× |
+| **bk511** | `libbkcurves` (C) | 64 / 128 B | 37.7 µs | 57.1 µs | 3.49× | 64.4 µs | 115.2 µs | 3.87× |
+| **p521-schnorr** | `p521-schnorr` (C) | 66 / 132 B | 66.6 µs | 266.4 µs | 16.27× | 130.6 µs | 510.3 µs | 17.16× |
+| p521 | `p521` ECDSA (Rust) | 67 / 132 B | 262.2 µs | 270.6 µs | 16.53× | 556.1 µs | 581.0 µs | 19.54× |
+| **shrincs (stateful, q=0)** | `shrincs-cpp` (C++) | 32 / 324 B | 32.2 ms | 76.1 µs | 4.65× | 124.0 ms | 291.6 µs | 9.81× |
+| **shrincs (stateless)** | `shrincs-cpp` (C++) | 32 / 3,680 B | 315.4 ms | 319.4 µs | 19.51× | 1,142.7 ms | 1,222.8 µs | 41.12× |
 
-### Batch verification (µs per signature)
+### Batch verification (µs per signature, batch of 256)
 
-| curve | single verify | batch 4 | batch 16 | batch 64 | batch 256 | batch 256 ÷ single |
+| scheme | M4 Max single | M4 Max batch 256 | M4 speedup | i9-10850K single | i9-10850K batch 256 | i9 speedup |
 |---|--:|--:|--:|--:|--:|--:|
-| secp384k1 (Rust) | 78.0 | 69.0 | 66.4 | 66.7 | 67.0 | 0.86× |
-| finney384 | 78.1 | 67.9 | 66.3 | 66.9 | 67.4 | 0.86× |
-| **decaf448** | 79.2 | 106.1 | 70.8 | 53.0 | **44.2** | **0.56×** |
-| secp512k1 (Rust) | 134.1 | 119.7 | 116.6 | 117.2 | 116.2 | 0.87× |
-| finney512 | 135.1 | 116.9 | 115.7 | 114.8 | 115.8 | 0.86× |
-| **p521-schnorr** | 251.2 | 248.4 | 137.6 | 87.5 | **64.6** | **0.26×** |
+| secp384k1 (Rust) | 78.1 µs | 66.4 µs | 0.85× | 115.2 µs | 104.7 µs | 0.91× |
+| finney384 | 78.2 µs | 67.4 µs | 0.86× | 115.6 µs | 104.2 µs | 0.90× |
+| **decaf448** | 79.7 µs | **43.3 µs** | **0.54×** | 183.0 µs | **101.4 µs** | **0.55×** |
+| secp512k1 (Rust) | 133.8 µs | 115.0 µs | 0.86× | 223.2 µs | 198.3 µs | 0.89× |
+| finney512 | 135.9 µs | 114.9 µs | 0.85× | 225.2 µs | 198.4 µs | 0.88× |
+| **p521-schnorr** | 266.4 µs | **65.0 µs** | **0.24×** | 510.3 µs | **127.9 µs** | **0.25×** |
 
 ---
 
@@ -74,22 +78,23 @@ Measured with `cargo run --release --bin report` (best of three medians of 31 ro
 .
 ├── Cargo.toml                 # Workspace root (default-members = ["crates/harness"])
 ├── extern/
-│   └── PINS                   # Pinned commit SHAs for C upstreams (fetched by scripts/fetch-extern.sh)
+│   └── PINS                   # Pinned commit SHAs for C/C++ upstreams (fetched by scripts/fetch-extern.sh)
 ├── crates/
 │   ├── harness/               # Comparison harness (`curve-compare`): Scheme trait, report bin, Criterion bench
 │   ├── bkcurves-sys/          # C FFI bindings to rbitcoin-org/libbkcurves (bk383, bk511)
 │   ├── calle-sys/             # C FFI bindings to callebtc/secp384k1 & callebtc/libsecp512k1
 │   ├── p521-schnorr-sys/      # C FFI bindings to erskingardner/p521-schnorr
+│   ├── shrincs-sys/           # C++ FFI bindings to BlockstreamResearch/shrincs-cpp (SHRINCS_B32)
 │   └── finneycurves/          # Pure-Rust #![no_std] implementation of secp384k1, secp512k1, Finney-384, Finney-512
 ├── results/                   # Machine-tagged benchmark snapshots
-├── docs/                      # Detailed curve comparison, security analysis, and protocol specs
+├── docs/                      # Standalone HTML comparison (docs/index.html) + deep-dive docs
 ├── vectors/                   # Cross-implementation test vectors
 └── verification/              # Primality certificates, Lean proofs, and parameter scripts
 ```
 
 ### Pinned upstreams
 
-C upstreams are pinned in [`extern/PINS`](extern/PINS) and fetched into gitignored `extern/<name>/` directories via [`scripts/fetch-extern.sh`](scripts/fetch-extern.sh) (this repository uses SHA-256 Git objects, so Git cannot attach SHA-1 submodules directly). Rust upstreams are pinned in [`crates/harness/Cargo.toml`](crates/harness/Cargo.toml) and [`Cargo.lock`](Cargo.lock).
+C/C++ upstreams are pinned in [`extern/PINS`](extern/PINS) and fetched into gitignored `extern/<name>/` directories via [`scripts/fetch-extern.sh`](scripts/fetch-extern.sh). Rust upstreams are pinned in [`crates/harness/Cargo.toml`](crates/harness/Cargo.toml) and [`Cargo.lock`](Cargo.lock).
 
 | Upstream | Pinned commit |
 |---|---|
@@ -98,15 +103,16 @@ C upstreams are pinned in [`extern/PINS`](extern/PINS) and fetched into gitignor
 | `rbitcoin-org/libbkcurves` | `f32d7f9060f5` |
 | `erskingardner/bitcoin-decaf-rs` | `a70676330fb8` |
 | `erskingardner/p521-schnorr` | `71ab69b14483` |
+| `BlockstreamResearch/shrincs-cpp` | `7643d9530c56` |
 
 ---
 
 ## Running the harness
 
-Prerequisites: Rust toolchain (see [`rust-toolchain.toml`](rust-toolchain.toml)), C compiler, `cmake`, and OpenSSL `libcrypto` (for `p521-schnorr`).
+Prerequisites: Rust toolchain (see [`rust-toolchain.toml`](rust-toolchain.toml)), C/C++ compiler, `cmake`, and OpenSSL `libcrypto` (for `p521-schnorr` and `shrincs-cpp`).
 
 ```sh
-# 1. Fetch pinned C upstream repositories into extern/
+# 1. Fetch pinned C/C++ upstream repositories into extern/
 ./scripts/fetch-extern.sh
 
 # 2. Run self-tests and Calle C <-> Rust interop tests
@@ -122,26 +128,7 @@ cargo bench
 cargo test -p finneycurves --features finney --release --test suite
 ```
 
-Individual backends can be toggled via Cargo features on `curve-compare` (`baselines`, `bk`, `calle-c`, `decaf`, `finney`, `p521-schnorr` — all enabled by default). For example, to benchmark without CMake/OpenSSL dependencies:
-
-```sh
-cargo run --release --no-default-features --features "baselines,bk,decaf,finney" --bin report
-```
-
-To run the local `finneycurves` rows on a different field backend (`solinas`, `fiat`, or `bigint`):
-
-```sh
-RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo run --release --bin report
-```
-
----
-
-## Documentation
-
-- [`docs/CURVE_COMPARISON.md`](docs/CURVE_COMPARISON.md): detailed parameter, rationale, security, and size comparison.
-- [`docs/IMPLEMENTATION.md`](docs/IMPLEMENTATION.md): architecture and verification details for the local `finneycurves` crate.
-- [`docs/SAFECURVES_AND_ECOSYSTEM.md`](docs/SAFECURVES_AND_ECOSYSTEM.md): SafeCurves scorecard and ecosystem positions.
-- [`verification/README.md`](verification/README.md): primality certificates, Lean proofs, and independent parameter scripts.
+Individual backends can be toggled via Cargo features on `curve-compare` (`baselines`, `bk`, `calle-c`, `decaf`, `finney`, `p521-schnorr`, `shrincs` — all enabled by default).
 
 > **Experimental cryptography.** None of these curves is standardized for Bitcoin. Do not use any of these implementations with real funds or production keys.
 

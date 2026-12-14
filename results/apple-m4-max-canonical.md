@@ -6,8 +6,9 @@ Pinned upstreams:
 - `rbitcoin-org/libbkcurves` @ `f32d7f9060f58e23e572ff1559c9e828f8a3c192`
 - `erskingardner/bitcoin-decaf-rs` @ `a70676330fb80649299ec5ae2cfb462fe84fe881`
 - `erskingardner/p521-schnorr` @ `71ab69b1448365153469bbb1790ebcfac4a953cb`
+- `BlockstreamResearch/shrincs-cpp` @ `7643d9530c568f8671b21b9502e51bd9722b2e8d`
 
-CPU: Apple M4 Max; finneycurves field backend: `solinas`; best of three medians of 31 rounds.
+CPU: Apple M4 Max (ARM64, macOS); finneycurves field backend: `solinas`; best of three medians.
 
 | curve | scheme | secret key | public key | signature | implementation |
 |---|---|--:|--:|--:|---|
@@ -25,34 +26,38 @@ CPU: Apple M4 Max; finneycurves field backend: `solinas`; best of three medians 
 | bk511 | bip-bk-schnorr (paired SHA-256, parity bit) | 64 B | 64 B | 128 B | `rbitcoin-org/libbkcurves` (C) |
 | p521-schnorr | BIP-340-style Schnorr over P-521 (SHAKE256, x-only) | 66 B | 66 B | 132 B | `erskingardner/p521-schnorr` (C) |
 | p521 | ECDSA (RFC 6979 nonces, SHA-512), compressed SEC1 key | 66 B | 67 B | 132 B | RustCrypto `p521` 0.14 (Rust) |
+| shrincs (stateful, q=0) | SHRINCS_B32 stateful (first spend q=0, hash-based PQ) | 48 B | 32 B | 324 B | `BlockstreamResearch/shrincs-cpp` (C++) |
+| shrincs (stateless) | SHRINCS_B32 stateless fallback (hash-based PQ) | 48 B | 32 B | 3680 B | `BlockstreamResearch/shrincs-cpp` (C++) |
 
 | curve | keygen (µs) | sign (µs) | verify (µs) | sign ÷ libsecp256k1 | verify ÷ libsecp256k1 | sign ÷ k256 | verify ÷ k256 | decode public key (µs) |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| secp256k1 | 8.0 | 8.6 | 16.5 | 1.00× | 1.00× | 0.34× | 0.57× | 2.45 |
-| secp256k1 (k256) | 25.4 | 25.7 | 28.8 | 2.98× | 1.74× | 1.00× | 1.00× | 3.33 |
-| secp384k1 (C) | 17.6 | 18.3 | 40.2 | 2.12× | 2.44× | 0.71× | 1.40× | 5.49 |
-| secp384k1 (Rust) | 38.7 | 39.3 | 78.0 | 4.56× | 4.73× | 1.53× | 2.71× | 5.47 |
-| finney384 | 38.8 | 39.1 | 78.1 | 4.54× | 4.74× | 1.52× | 2.72× | 5.36 |
-| bk383 | 18.1 | 21.1 | 33.9 | 2.44× | 2.05× | 0.82× | 1.18× | 4.28 |
-| decaf448 | 49.7 | 51.3 | 79.2 | 5.95× | 4.80× | 2.00× | 2.75× | 7.10 |
-| ed448 | 265.2 | 276.7 | 715.2 | 32.08× | 43.37× | 10.76× | 24.86× | 95.69 |
-| secp512k1 (C) | 31.2 | 31.9 | 72.4 | 3.70× | 4.39× | 1.24× | 2.52× | 8.08 |
-| secp512k1 (Rust) | 70.8 | 69.1 | 134.1 | 8.01× | 8.13× | 2.69× | 4.66× | 10.74 |
-| finney512 | 68.1 | 69.0 | 135.1 | 8.01× | 8.19× | 2.68× | 4.70× | 10.65 |
-| bk511 | 34.6 | 37.9 | 57.6 | 4.39× | 3.49× | 1.47× | 2.00× | 6.99 |
-| p521-schnorr | 63.4 | 66.9 | 251.2 | 7.75× | 15.24× | 2.60× | 8.73× | 6.46 |
-| p521 | 247.6 | 261.5 | 270.2 | 30.32× | 16.39× | 10.17× | 9.39× | 10.05 |
+| secp256k1 | 7.9 | 8.6 | 16.4 | 1.00× | 1.00× | 0.34× | 0.58× | 2.33 |
+| secp256k1 (k256) | 24.9 | 25.5 | 28.2 | 2.97× | 1.72× | 1.00× | 1.00× | 3.32 |
+| secp384k1 (C) | 17.6 | 18.1 | 40.4 | 2.10× | 2.46× | 0.71× | 1.43× | 5.50 |
+| secp384k1 (Rust) | 38.7 | 39.6 | 78.1 | 4.61× | 4.77× | 1.55× | 2.77× | 5.45 |
+| finney384 | 38.8 | 39.4 | 78.2 | 4.59× | 4.78× | 1.55× | 2.77× | 5.37 |
+| bk383 | 18.1 | 21.2 | 33.6 | 2.47× | 2.05× | 0.83× | 1.19× | 4.25 |
+| decaf448 | 49.4 | 51.2 | 79.7 | 5.95× | 4.87× | 2.01× | 2.82× | 7.18 |
+| ed448 | 269.6 | 276.6 | 709.6 | 32.17× | 43.34× | 10.85× | 25.14× | 95.49 |
+| secp512k1 (C) | 31.3 | 32.0 | 72.2 | 3.72× | 4.41× | 1.26× | 2.56× | 8.05 |
+| secp512k1 (Rust) | 70.8 | 69.6 | 133.8 | 8.09× | 8.17× | 2.73× | 4.74× | 10.72 |
+| finney512 | 68.1 | 69.1 | 135.9 | 8.04× | 8.30× | 2.71× | 4.82× | 10.71 |
+| bk511 | 34.7 | 37.7 | 57.1 | 4.38× | 3.49× | 1.48× | 2.02× | 7.00 |
+| p521-schnorr | 63.9 | 66.6 | 266.4 | 7.74× | 16.27× | 2.61× | 9.44× | 6.46 |
+| p521 | 246.0 | 262.2 | 270.6 | 30.49× | 16.53× | 10.28× | 9.59× | 9.98 |
+| shrincs (stateful, q=0) | 70859.1 | 32193.4 | 76.1 | 3744.41× | 4.65× | 1262.84× | 2.70× | 0.00 |
+| shrincs (stateless) | 70773.9 | 315413.5 | 319.4 | 36685.75× | 19.51× | 12372.59× | 11.31× | 0.00 |
 
 | curve | single verify (µs) | batch of 4 (µs per signature) | batch of 16 (µs per signature) | batch of 64 (µs per signature) | batch of 256 (µs per signature) | batch of 256 ÷ single |
 |---|--:|--:|--:|--:|--:|--:|
-| secp384k1 (Rust) | 78.0 | 69.0 | 66.4 | 66.7 | 67.0 | 0.86× |
-| finney384 | 78.1 | 67.9 | 66.3 | 66.9 | 67.4 | 0.86× |
-| decaf448 | 79.2 | 106.1 | 70.8 | 53.0 | 44.2 | 0.56× |
-| secp512k1 (Rust) | 134.1 | 119.7 | 116.6 | 117.2 | 116.2 | 0.87× |
-| finney512 | 135.1 | 116.9 | 115.7 | 114.8 | 115.8 | 0.86× |
-| p521-schnorr | 251.2 | 248.4 | 137.6 | 87.5 | 64.6 | 0.26× |
+| secp384k1 (Rust) | 78.1 | 69.9 | 66.3 | 67.0 | 66.4 | 0.85× |
+| finney384 | 78.2 | 67.8 | 66.5 | 67.2 | 67.4 | 0.86× |
+| decaf448 | 79.7 | 104.9 | 70.0 | 52.7 | 43.3 | 0.54× |
+| secp512k1 (Rust) | 133.8 | 118.8 | 115.5 | 114.2 | 115.0 | 0.86× |
+| finney512 | 135.9 | 117.2 | 116.3 | 117.5 | 114.9 | 0.85× |
+| p521-schnorr | 266.4 | 248.9 | 137.2 | 87.8 | 65.0 | 0.24× |
 
 | field | multiply (ns) | square (ns) | multiply ÷ 384-bit |
 |---|--:|--:|--:|
-| secp384k1 / Finney-384 field (finneycurves) | 19.9 | 21.7 | 1.00× |
-| secp512k1 / Finney-512 field (finneycurves) | 25.6 | 25.2 | 1.28× |
+| secp384k1 / Finney-384 field (finneycurves) | 20.0 | 21.8 | 1.00× |
+| secp512k1 / Finney-512 field (finneycurves) | 25.6 | 26.4 | 1.28× |
