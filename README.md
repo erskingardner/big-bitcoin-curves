@@ -54,8 +54,8 @@ Measured with `cargo run --release --bin report` on both machines:
 | secp512k1 (Rust) | `finneycurves` (Rust) | 64 / 128 B | 69.6 µs | 133.8 µs | 8.17× | 131.6 µs | 223.2 µs | 7.51× |
 | **finney512** | `finneycurves` (Rust) | 64 / 128 B | 69.1 µs | 135.9 µs | 8.30× | 131.8 µs | 225.2 µs | 7.57× |
 | **bk511** | `libbkcurves` (C) | 64 / 128 B | 37.7 µs | 57.1 µs | 3.49× | 64.4 µs | 115.2 µs | 3.87× |
-| **p521-schnorr** | `p521-schnorr` (C) | 66 / 132 B | 49.6 µs | 119.8 µs | 7.27× | 130.6 µs¹ | 510.3 µs¹ | 17.16×¹ |
-| p521 (ECDSA) | `aws-lc-rs` (C + asm) | 67* / 132 B | 86.7 µs | 172.7 µs | 10.49× | 556.1 µs¹ | 581.0 µs¹ | 19.54×¹ |
+| **p521-schnorr** | `p521-schnorr` (C) | 66 / 132 B | 32.6 µs | 87.3 µs | 5.30× | 130.6 µs¹ | 510.3 µs¹ | 17.16×¹ |
+| p521 (ECDSA) | `aws-lc-rs` (C + asm) | 67* / 132 B | 86.3 µs | 171.9 µs | 10.44× | 556.1 µs¹ | 581.0 µs¹ | 19.54×¹ |
 | **shrincs (stateful, q=0)** | `shrincs-cpp` (C++) | 32 / 324 B | 32.2 ms | 76.1 µs | 4.65× | 124.0 ms | 291.6 µs | 9.81× |
 | **shrincs (stateless)** | `shrincs-cpp` (C++) | 32 / 3,680 B | 315.4 ms | 319.4 µs | 19.51× | 1,142.7 ms | 1,222.8 µs | 41.12× |
 
@@ -68,7 +68,7 @@ Measured with `cargo run --release --bin report` on both machines:
 | **decaf448** | 79.7 µs | **43.3 µs** | **0.54×** | 183.0 µs | **101.4 µs** | **0.55×** |
 | secp512k1 (Rust) | 133.8 µs | 115.0 µs | 0.86× | 223.2 µs | 198.3 µs | 0.89× |
 | finney512 | 135.9 µs | 114.9 µs | 0.85× | 225.2 µs | 198.4 µs | 0.88× |
-| **p521-schnorr** | 119.8 µs | **44.3 µs** | **0.37×** | 510.3 µs¹ | **127.9 µs¹** | **0.25×** |
+| **p521-schnorr** | 87.3 µs | **42.2 µs** | **0.48×** | 510.3 µs¹ | **127.9 µs¹** | **0.25×** |
 
 ---
 
@@ -102,7 +102,7 @@ C/C++ upstreams are pinned in [`extern/PINS`](extern/PINS) and fetched into giti
 | `callebtc/libsecp512k1` | `640118faa3d8` |
 | `rbitcoin-org/libbkcurves` | `f32d7f9060f5` |
 | `erskingardner/bitcoin-decaf-rs` | `a70676330fb8` |
-| `erskingardner/p521-schnorr` | `ab94f29629ed` |
+| `erskingardner/p521-schnorr` | `b79c0e8cb832` |
 | `BlockstreamResearch/shrincs-cpp` | `7643d9530c56` |
 
 ---
