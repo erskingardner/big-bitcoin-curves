@@ -25,7 +25,7 @@ CPU: Apple M4 Max (ARM64, macOS); finneycurves field backend: `solinas`; best of
 | finney512 | BIP-340-style (SHA-512, `secp512k1/*` tags) | 64 B | 64 B | 128 B | `finneycurves` (Rust) |
 | bk511 | bip-bk-schnorr (paired SHA-256, parity bit) | 64 B | 64 B | 128 B | `rbitcoin-org/libbkcurves` (C) |
 | p521-schnorr | BIP-340-style Schnorr over P-521 (SHAKE256, x-only) | 66 B | 66 B | 132 B | `erskingardner/p521-schnorr` (C) |
-| p521 | ECDSA (RFC 6979 nonces, SHA-512), compressed SEC1 key | 66 B | 67 B | 132 B | RustCrypto `p521` 0.14 (Rust) |
+| p521 (ECDSA) | ECDSA (SHA-512), uncompressed SEC1 key | 66 B | 133 B | 132 B | AWS-LC `aws-lc-rs` (C + s2n-bignum asm) |
 | shrincs (stateful, q=0) | SHRINCS_B32 stateful (first spend q=0, hash-based PQ) | 48 B | 32 B | 324 B | `BlockstreamResearch/shrincs-cpp` (C++) |
 | shrincs (stateless) | SHRINCS_B32 stateless fallback (hash-based PQ) | 48 B | 32 B | 3680 B | `BlockstreamResearch/shrincs-cpp` (C++) |
 
@@ -44,7 +44,7 @@ CPU: Apple M4 Max (ARM64, macOS); finneycurves field backend: `solinas`; best of
 | finney512 | 68.1 | 69.1 | 135.9 | 8.04× | 8.30× | 2.71× | 4.82× | 10.71 |
 | bk511 | 34.7 | 37.7 | 57.1 | 4.38× | 3.49× | 1.48× | 2.02× | 7.00 |
 | p521-schnorr | 63.9 | 66.6 | 266.4 | 7.74× | 16.27× | 2.61× | 9.44× | 6.46 |
-| p521 | 246.0 | 262.2 | 270.6 | 30.49× | 16.53× | 10.28× | 9.59× | 9.98 |
+| p521 (ECDSA) | 80.3 | 87.4 | 173.4 | 10.06× | 10.37× | 3.29× | 6.07× | 1.06 |
 | shrincs (stateful, q=0) | 70859.1 | 32193.4 | 76.1 | 3744.41× | 4.65× | 1262.84× | 2.70× | 0.00 |
 | shrincs (stateless) | 70773.9 | 315413.5 | 319.4 | 36685.75× | 19.51× | 12372.59× | 11.31× | 0.00 |
 

@@ -274,45 +274,57 @@ mod baselines {
         }
     }
 
-    /// NIST P-521 ECDSA through RustCrypto `p521`.
+    /// NIST P-521 ECDSA through `aws-lc-rs` (AWS-LC C + `s2n-bignum` assembly).
     pub struct P521;
 
     impl Scheme for P521 {
-        const ID: &'static str = "p521";
-        const SCHEME: &'static str = "ECDSA (RFC 6979 nonces, SHA-512), compressed SEC1 key";
-        const IMPLEMENTATION: &'static str = "RustCrypto `p521` 0.14 (Rust)";
+        const ID: &'static str = "p521 (ECDSA)";
+        const SCHEME: &'static str = "ECDSA (SHA-512), uncompressed SEC1 key";
+        const IMPLEMENTATION: &'static str = "AWS-LC `aws-lc-rs` (C + s2n-bignum asm)";
         const SECRET_KEY_LEN: usize = 66;
-        const PUBLIC_KEY_LEN: usize = 67;
+        const PUBLIC_KEY_LEN: usize = 133;
         const SIGNATURE_LEN: usize = 132;
-        type SigningKey = p521::ecdsa::SigningKey;
+        type SigningKey = aws_lc_rs::signature::EcdsaKeyPair;
 
         fn keygen(secret: &[u8]) -> Self::SigningKey {
-            p521::ecdsa::SigningKey::from_slice(secret).expect("valid secret key")
+            assert_eq!(secret.len(), 66);
+            // RFC 5915 ECPrivateKey DER without optional parameters/publicKey:
+            // SEQUENCE (71) { INTEGER 1, OCTET STRING (66) <secret> }
+            let mut der = [0u8; 73];
+            der[..7].copy_from_slice(&[0x30, 0x47, 0x02, 0x01, 0x01, 0x04, 0x42]);
+            der[7..].copy_from_slice(secret);
+            aws_lc_rs::signature::EcdsaKeyPair::from_private_key_der(
+                &aws_lc_rs::signature::ECDSA_P521_SHA512_FIXED_SIGNING,
+                &der,
+            )
+            .expect("valid P-521 secret key")
         }
 
         fn public_key(sk: &Self::SigningKey) -> Vec<u8> {
-            sk.verifying_key().to_sec1_point(true).as_bytes().to_vec()
+            use aws_lc_rs::signature::KeyPair;
+            sk.public_key().as_ref().to_vec()
         }
 
         fn sign(sk: &Self::SigningKey, msg: &[u8]) -> Vec<u8> {
-            use p521::ecdsa::signature::Signer;
-            let sig: p521::ecdsa::Signature = sk.sign(msg);
-            sig.to_bytes().to_vec()
+            let rng = aws_lc_rs::rand::SystemRandom::new();
+            sk.sign(&rng, msg).expect("signing").as_ref().to_vec()
         }
 
         fn verify(pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
-            use p521::ecdsa::signature::Verifier;
-            let (Ok(vk), Ok(sig)) = (
-                p521::ecdsa::VerifyingKey::from_sec1_bytes(pk),
-                p521::ecdsa::Signature::from_slice(sig),
-            ) else {
-                return false;
-            };
-            vk.verify(msg, &sig).is_ok()
+            let key = aws_lc_rs::signature::UnparsedPublicKey::new(
+                &aws_lc_rs::signature::ECDSA_P521_SHA512_FIXED,
+                pk,
+            );
+            key.verify(msg, sig).is_ok()
         }
 
         fn parse_public_key(pk: &[u8]) -> bool {
-            p521::ecdsa::VerifyingKey::from_sec1_bytes(pk).is_ok()
+            // Verify the point decodes as a valid P-521 public key.
+            aws_lc_rs::signature::ParsedPublicKey::new(
+                &aws_lc_rs::signature::ECDSA_P521_SHA512_FIXED,
+                pk,
+            )
+            .is_ok()
         }
     }
 }
@@ -1327,7 +1339,7 @@ impl<S: Scheme + 'static> Wrap<S> {
             // An Ed448 secret key is a 57-byte seed, not a scalar.
             "ed448" => secret_bytes(seed, S::SECRET_KEY_LEN, 0xff, true),
             // 66 big-endian bytes below n ~ 2^521.
-            "p521" | "p521-schnorr" => secret_bytes(seed, S::SECRET_KEY_LEN, 0x00, true),
+            "p521 (ECDSA)" | "p521-schnorr" => secret_bytes(seed, S::SECRET_KEY_LEN, 0x00, true),
             _ => secret_bytes(seed, S::SECRET_KEY_LEN, 0x3f, true),
         }
     }

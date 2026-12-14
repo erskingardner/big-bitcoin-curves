@@ -55,9 +55,7 @@
     margin: 0 auto;
     padding: 36px 20px 56px;
   }
-  header {
-    margin-bottom: 28px;
-  }
+  header { margin-bottom: 28px; }
   h1 {
     font-size: clamp(24px, 3.5vw, 34px);
     margin: 0 0 8px;
@@ -67,37 +65,36 @@
     color: var(--muted);
     margin: 0;
     font-size: 15px;
-    max-width: 70ch;
+    max-width: 72ch;
   }
-  .bar-row {
+  .section-head {
     display: flex;
     flex-wrap: wrap;
     justify-content: space-between;
-    align-items: center;
+    align-items: flex-end;
     gap: 10px;
-    margin: 28px 0 12px;
+    margin: 34px 0 12px;
   }
   h2 {
     font-size: 17px;
     margin: 0;
     letter-spacing: -0.01em;
+    display: inline-flex;
+    align-items: center;
+    gap: 8px;
   }
   .meta-note {
     font-size: 12.5px;
     color: var(--muted);
-    font-family: var(--mono);
+    margin-top: 2px;
   }
-  .controls {
-    display: flex;
-    flex-wrap: wrap;
-    gap: 6px;
-  }
+  .controls { display: flex; gap: 6px; }
   .btn {
     background: var(--surface);
     color: var(--muted);
     border: 1px solid var(--border);
     border-radius: 7px;
-    padding: 5px 10px;
+    padding: 5px 11px;
     font-size: 12.5px;
     cursor: pointer;
     font-family: var(--sans);
@@ -181,26 +178,31 @@
   .f-nist { background: var(--blue); }
   .f-pq { background: var(--purple); }
   .f-base { background: var(--muted); }
-  .cards {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
-    gap: 12px;
-    margin-top: 12px;
-  }
-  .card {
+  .panel {
     background: var(--surface);
     border: 1px solid var(--border);
     border-radius: 10px;
-    padding: 14px 16px;
+    padding: 16px 18px;
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+    gap: 14px;
   }
-  .card h3 {
-    font-size: 14px;
-    margin: 6px 0 4px;
-  }
-  .card p {
-    margin: 0;
-    font-size: 13px;
+  .stat-k {
+    font-size: 11.5px;
+    text-transform: uppercase;
+    letter-spacing: 0.04em;
     color: var(--muted);
+    font-family: var(--mono);
+  }
+  .stat-v {
+    font-size: 14px;
+    font-weight: 600;
+    margin-top: 3px;
+  }
+  .stat-d {
+    font-size: 12.5px;
+    color: var(--muted);
+    margin-top: 2px;
   }
   code {
     font-family: var(--mono);
@@ -210,7 +212,7 @@
     border-radius: 4px;
   }
   footer {
-    margin-top: 32px;
+    margin-top: 36px;
     padding-top: 16px;
     border-top: 1px solid var(--border);
     font-size: 12.5px;
@@ -233,8 +235,8 @@
     </p>
   </header>
 
-  <!-- 1. UNIFIED SIZES + TIMINGS TABLE -->
-  <div class="bar-row">
+  <!-- 1. SIZES & TIMINGS -->
+  <div class="section-head" style="margin-top: 0;">
     <div>
       <h2>Sizes &amp; Timings</h2>
       <div class="meta-note">Apple M4 Max &middot; best of 3 medians &middot; click headers to sort</div>
@@ -264,11 +266,11 @@
     </table>
   </div>
 
-  <!-- 2. THREE KOBLITZ CURVES TRADE-OFFS -->
-  <div class="bar-row" style="margin-top: 34px;">
+  <!-- 2. THREE KOBLITZ PROPOSALS -->
+  <div class="section-head">
     <div>
-      <h2>The Three Koblitz (<code>j = 0</code>) Proposals</h2>
-      <div class="meta-note">Same size = same arithmetic speed (~3% apart). Differences are rules, encoding, and hashing.</div>
+      <h2>The Three Koblitz (<code>j = 0</code>) Proposals <span class="badge b-k">~191 / ~255-bit</span></h2>
+      <div class="meta-note">Same bit-width = same arithmetic speed (~3% apart). Differences are parameter rules, encoding, and hashing.</div>
     </div>
   </div>
 
@@ -317,30 +319,125 @@
     </table>
   </div>
 
-  <!-- 3. NON-KOBLITZ + PQ IN ONE GLANCE -->
-  <div class="bar-row" style="margin-top: 34px;">
-    <h2>Other Candidates</h2>
+  <!-- 3. DECAF448 -->
+  <div class="section-head">
+    <div>
+      <h2>Decaf448 <span class="badge b-ed">~223-bit Edwards</span></h2>
+      <div class="meta-note">Middle ground between 384-bit and 512-bit, avoiding the <code>j = 0</code> / <code>D = &minus;3</code> structure shared by all Koblitz curves.</div>
+    </div>
   </div>
-  <div class="cards">
-    <div class="card">
-      <span class="badge b-ed">~223-bit Edwards</span>
-      <h3>Decaf448</h3>
-      <p>Avoids <code>j = 0</code> / <code>D = &minus;3</code>; golden-ratio prime, cofactor-free, SafeCurves-complete. Fastest batch verify (43.3 &micro;s/sig).</p>
+  <div class="panel">
+    <div>
+      <div class="stat-k">Prime &amp; Group</div>
+      <div class="stat-v"><code>2^448 &minus; 2^224 &minus; 1</code></div>
+      <div class="stat-d">Golden-ratio prime; Decaf (RFC 9496) removes cofactor 4 cleanly.</div>
     </div>
-    <div class="card">
-      <span class="badge b-nist">~260-bit NIST</span>
-      <h3>P-521 Schnorr</h3>
-      <p>Standardized Mersenne prime (<code>2^521&minus;1</code>) with BIP-340 Schnorr. Fast sign (67 &micro;s) and batch verify (65 &micro;s/sig); single verify still unoptimized.</p>
+    <div>
+      <div class="stat-k">Sizes</div>
+      <div class="stat-v">56 B pk &middot; 112 B sig</div>
+      <div class="stat-d">8 B larger pk and 16 B larger sig than 384-bit curves.</div>
     </div>
-    <div class="card">
-      <span class="badge b-pq">128-bit Post-Quantum</span>
-      <h3>SHRINCS (B32)</h3>
-      <p>Hash-based PQ: 32 B pk, 324 B stateful sig (76 &micro;s verify on ARM64), 3,680 B stateless fallback (315 ms sign). No Shor vulnerability.</p>
+    <div>
+      <div class="stat-k">Performance</div>
+      <div class="stat-v">51.5 &micro;s sign &middot; 87.2 &micro;s verify</div>
+      <div class="stat-d">No GLV, yet pure Rust matches Rust 384-bit speed.</div>
+    </div>
+    <div>
+      <div class="stat-k">Batch &amp; Protocols</div>
+      <div class="stat-v"><span class="hi">44.1 &micro;s/sig</span> (batch 256)</div>
+      <div class="stat-d">Fastest batch verify; MuSig2 &amp; FROST in <code>bitcoin-decaf-rs</code>.</div>
     </div>
   </div>
 
+  <!-- 4. P-521: SCHNORR VS ECDSA -->
+  <div class="section-head">
+    <div>
+      <h2>P-521: Schnorr vs. ECDSA <span class="badge b-nist">~260-bit NIST Prime</span></h2>
+      <div class="meta-note">Standardized Mersenne prime (<code>2^521 &minus; 1</code>). Comparing custom C BIP-340 Schnorr against AWS-LC's C + <code>s2n-bignum</code> assembly ECDSA.</div>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th></th>
+          <th>P-521 Schnorr (<code>p521-schnorr</code>, C)</th>
+          <th>P-521 ECDSA (<code>aws-lc-rs</code>, C + asm)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="name">Public key / Sig</td>
+          <td>66 B x-only / 132 B</td>
+          <td>67 B compressed SEC 1* / 132 B</td>
+        </tr>
+        <tr>
+          <td class="name">Keygen / Sign</td>
+          <td><strong>65.7 &micro;s</strong> / <strong>66.7 &micro;s</strong></td>
+          <td>80.3 &micro;s / 87.4 &micro;s</td>
+        </tr>
+        <tr>
+          <td class="name">Single verify</td>
+          <td>254.2 &micro;s (CT scalar mul; vartime not yet added)</td>
+          <td><strong>173.4 &micro;s</strong> (<code>s2n-bignum</code> asm)</td>
+        </tr>
+        <tr>
+          <td class="name">Batch verify (256)</td>
+          <td><span class="hi">65.1 &micro;s/sig</span> (0.26&times; single)</td>
+          <td class="muted">Not supported (ECDSA is non-linear)</td>
+        </tr>
+        <tr>
+          <td class="name">Bitcoin features</td>
+          <td>Linear: Taproot tweaks, MuSig2, FROST, batch verify</td>
+          <td>Drop-in FIPS 186-5 standard; no key aggregation</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
+  <!-- 5. SHRINCS: STATEFUL VS STATELESS -->
+  <div class="section-head">
+    <div>
+      <h2>SHRINCS: Stateful vs. Stateless <span class="badge b-pq">128-bit Post-Quantum</span></h2>
+      <div class="meta-note">Hybrid hash-based PQ scheme (<code>SHRINCS_B32</code>). Both modes share one 32 B public key and resist Shor's algorithm.</div>
+    </div>
+  </div>
+  <div class="table-wrap">
+    <table>
+      <thead>
+        <tr>
+          <th></th>
+          <th>Stateful (<code>q = 0</code>, normal spend)</th>
+          <th>Stateless (fallback)</th>
+        </tr>
+      </thead>
+      <tbody>
+        <tr>
+          <td class="name">When used</td>
+          <td>Normal single-use or tracked-state wallet spends</td>
+          <td>Emergency recovery if wallet state is lost</td>
+        </tr>
+        <tr>
+          <td class="name">Public key / Sig</td>
+          <td>32 B / <strong>324 B</strong> (+16 B per extra leaf level <code>q</code>)</td>
+          <td>32 B / 3,680 B (fixed)</td>
+        </tr>
+        <tr>
+          <td class="name">Keygen / Sign</td>
+          <td>73.3 ms / <strong>32.5 ms</strong></td>
+          <td>71.7 ms / 323.6 ms</td>
+        </tr>
+        <tr>
+          <td class="name">Verify</td>
+          <td><strong>77.2 &micro;s</strong> (4.62&times; <code>libsecp256k1</code>)</td>
+          <td>321.7 &micro;s (19.25&times; <code>libsecp256k1</code>)</td>
+        </tr>
+      </tbody>
+    </table>
+  </div>
+
   <footer>
-    <span>All elliptic curves fall to Shor's algorithm; larger curves hedge classical security only.</span>
+    <span>*AWS-LC benchmarks use 133 B uncompressed SEC 1 keys (67 B compressed on wire). All elliptic curves fall to Shor's algorithm.</span>
     <span>
       <code>./scripts/fetch-extern.sh &amp;&amp; cargo run --release --bin report</code> &middot;
       <a href="../results/apple-m4-max-canonical.md">M4 Max raw</a> &middot;
@@ -351,22 +448,22 @@
 
 <script>
 const ROWS = [
-  { id: "secp256k1", impl: "libsecp256k1 (C)", t: "base", def: true, pk: 32, sig: 64, sign: 8.6, ver: 16.4, batch: null },
-  { id: "secp256k1 (k256)", impl: "RustCrypto k256", t: "base", def: false, pk: 32, sig: 64, sign: 25.5, ver: 28.2, batch: null },
-  { id: "secp384k1 (C)", impl: "callebtc (C)", t: "k", def: false, pk: 48, sig: 96, sign: 18.1, ver: 40.4, batch: null },
-  { id: "secp384k1 (Rust)", impl: "finneycurves (Rust)", t: "k", def: false, pk: 48, sig: 96, sign: 39.6, ver: 78.1, batch: 66.4 },
-  { id: "finney384", impl: "finneycurves (Rust)", t: "k", def: false, pk: 48, sig: 96, sign: 39.4, ver: 78.2, batch: 67.4 },
-  { id: "bk383", impl: "libbkcurves (C)", t: "k", def: true, pk: 48, sig: 96, sign: 21.2, ver: 33.6, batch: null },
-  { id: "decaf448", impl: "bitcoin-decaf (Rust)", t: "ed", def: true, pk: 56, sig: 112, sign: 51.2, ver: 79.7, batch: 43.3 },
-  { id: "ed448", impl: "ed448-goldilocks", t: "ed", def: false, pk: 57, sig: 114, sign: 276.6, ver: 709.6, batch: null },
-  { id: "secp512k1 (C)", impl: "callebtc (C)", t: "k", def: false, pk: 64, sig: 128, sign: 32.0, ver: 72.2, batch: null },
-  { id: "secp512k1 (Rust)", impl: "finneycurves (Rust)", t: "k", def: false, pk: 64, sig: 128, sign: 69.6, ver: 133.8, batch: 115.0 },
-  { id: "finney512", impl: "finneycurves (Rust)", t: "k", def: false, pk: 64, sig: 128, sign: 69.1, ver: 135.9, batch: 114.9 },
-  { id: "bk511", impl: "libbkcurves (C)", t: "k", def: true, pk: 64, sig: 128, sign: 37.7, ver: 57.1, batch: null },
-  { id: "p521-schnorr", impl: "p521-schnorr (C)", t: "nist", def: true, pk: 66, sig: 132, sign: 66.6, ver: 266.4, batch: 65.0 },
-  { id: "p521 (ECDSA)", impl: "RustCrypto p521", t: "nist", def: true, pk: 67, sig: 132, sign: 262.2, ver: 270.6, batch: null },
-  { id: "shrincs (stateful q=0)", impl: "shrincs-cpp (C++)", t: "pq", def: true, pk: 32, sig: 324, sign: 32193.4, ver: 76.1, batch: null },
-  { id: "shrincs (stateless)", impl: "shrincs-cpp (C++)", t: "pq", def: true, pk: 32, sig: 3680, sign: 315413.5, ver: 319.4, batch: null }
+  { id: "secp256k1", impl: "libsecp256k1 (C)", t: "base", def: true, pk: 32, sig: 64, sign: 8.7, ver: 16.7, batch: null },
+  { id: "secp256k1 (k256)", impl: "RustCrypto k256", t: "base", def: false, pk: 32, sig: 64, sign: 26.5, ver: 28.5, batch: null },
+  { id: "secp384k1 (C)", impl: "callebtc (C)", t: "k", def: false, pk: 48, sig: 96, sign: 18.2, ver: 40.5, batch: null },
+  { id: "secp384k1 (Rust)", impl: "finneycurves (Rust)", t: "k", def: false, pk: 48, sig: 96, sign: 39.8, ver: 79.0, batch: 69.1 },
+  { id: "finney384", impl: "finneycurves (Rust)", t: "k", def: false, pk: 48, sig: 96, sign: 39.9, ver: 79.4, batch: 68.3 },
+  { id: "bk383", impl: "libbkcurves (C)", t: "k", def: true, pk: 48, sig: 96, sign: 21.8, ver: 36.0, batch: null },
+  { id: "decaf448", impl: "bitcoin-decaf (Rust)", t: "ed", def: true, pk: 56, sig: 112, sign: 51.5, ver: 87.2, batch: 44.1 },
+  { id: "ed448", impl: "ed448-goldilocks", t: "ed", def: false, pk: 57, sig: 114, sign: 286.3, ver: 773.8, batch: null },
+  { id: "secp512k1 (C)", impl: "callebtc (C)", t: "k", def: false, pk: 64, sig: 128, sign: 33.0, ver: 74.8, batch: null },
+  { id: "secp512k1 (Rust)", impl: "finneycurves (Rust)", t: "k", def: false, pk: 64, sig: 128, sign: 70.0, ver: 135.2, batch: 117.6 },
+  { id: "finney512", impl: "finneycurves (Rust)", t: "k", def: false, pk: 64, sig: 128, sign: 70.8, ver: 140.1, batch: 127.2 },
+  { id: "bk511", impl: "libbkcurves (C)", t: "k", def: true, pk: 64, sig: 128, sign: 38.7, ver: 59.9, batch: null },
+  { id: "p521-schnorr", impl: "p521-schnorr (C)", t: "nist", def: true, pk: 66, sig: 132, sign: 66.7, ver: 254.2, batch: 65.1 },
+  { id: "p521 (ECDSA)", impl: "AWS-LC (C + asm)", t: "nist", def: true, pk: 67, sig: 132, sign: 87.4, ver: 173.4, batch: null },
+  { id: "shrincs (stateful q=0)", impl: "shrincs-cpp (C++)", t: "pq", def: true, pk: 32, sig: 324, sign: 32545.4, ver: 77.2, batch: null },
+  { id: "shrincs (stateless)", impl: "shrincs-cpp (C++)", t: "pq", def: true, pk: 32, sig: 3680, sign: 323579.1, ver: 321.7, batch: null }
 ];
 
 const BADGE = {
@@ -405,7 +502,7 @@ function render() {
     const [lbl, bcls, fcls] = BADGE[r.t];
     const total = r.pk + r.sig;
     const pct = Math.min(100, Math.max(8, (Math.log2(total / 64) / Math.log2(3712 / 64)) * 100));
-    const ratio = (r.ver / 16.4).toFixed(2) + "\u00d7";
+    const ratio = (r.ver / 16.7).toFixed(2) + "\u00d7";
     const bCell = r.batch != null ? `<span class="hi">${fmt(r.batch)}</span>` : `<span class="muted">\u2014</span>`;
     return `<tr>
       <td class="name">${r.id}<span class="impl">${r.impl}</span></td>

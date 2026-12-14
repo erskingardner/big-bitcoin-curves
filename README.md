@@ -14,7 +14,7 @@ A standalone visual overview comparing all curves, Koblitz trade-offs, sizes, an
 | **Decaf448** | Mike Hamburg / CFRG | [`erskingardner/bitcoin-decaf-rs`](https://github.com/erskingardner/bitcoin-decaf-rs) (Rust) |
 | **P-521 Schnorr** | NIST / Delving Bitcoin | [`erskingardner/p521-schnorr`](https://github.com/erskingardner/p521-schnorr) (C) |
 | **SHRINCS** (stateful & stateless) | Jonas Nick / Tim Ruffing (Blockstream) | [`BlockstreamResearch/shrincs-cpp`](https://github.com/BlockstreamResearch/shrincs-cpp) (C++, `SHRINCS_B32`) |
-| **Baselines** | — | `libsecp256k1` (C, `secp256k1-sys`), RustCrypto `k256`, `ed448-goldilocks`, `p521` ECDSA |
+| **Baselines** | — | `libsecp256k1` (C, `secp256k1-sys`), RustCrypto `k256`, `ed448-goldilocks`, AWS-LC `p521` ECDSA (C + `s2n-bignum` asm) |
 
 All of the elliptic-curve candidates fall to Shor's algorithm and are proposed as classical security hedges (typically alongside a hash-based post-quantum scheme like SHRINCS).
 
@@ -55,7 +55,7 @@ Measured with `cargo run --release --bin report` on both machines:
 | **finney512** | `finneycurves` (Rust) | 64 / 128 B | 69.1 µs | 135.9 µs | 8.30× | 131.8 µs | 225.2 µs | 7.57× |
 | **bk511** | `libbkcurves` (C) | 64 / 128 B | 37.7 µs | 57.1 µs | 3.49× | 64.4 µs | 115.2 µs | 3.87× |
 | **p521-schnorr** | `p521-schnorr` (C) | 66 / 132 B | 66.6 µs | 266.4 µs | 16.27× | 130.6 µs | 510.3 µs | 17.16× |
-| p521 | `p521` ECDSA (Rust) | 67 / 132 B | 262.2 µs | 270.6 µs | 16.53× | 556.1 µs | 581.0 µs | 19.54× |
+| p521 (ECDSA) | `aws-lc-rs` (C + asm) | 67* / 132 B | 87.4 µs | 173.4 µs | 10.37× | 556.1 µs¹ | 581.0 µs¹ | 19.54×¹ |
 | **shrincs (stateful, q=0)** | `shrincs-cpp` (C++) | 32 / 324 B | 32.2 ms | 76.1 µs | 4.65× | 124.0 ms | 291.6 µs | 9.81× |
 | **shrincs (stateless)** | `shrincs-cpp` (C++) | 32 / 3,680 B | 315.4 ms | 319.4 µs | 19.51× | 1,142.7 ms | 1,222.8 µs | 41.12× |
 
