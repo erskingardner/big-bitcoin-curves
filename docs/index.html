@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Big Bitcoin Curves — Comparison &amp; Benchmarks</title>
+<title>Big Bitcoin Curves &amp; SHRINCS</title>
 <style>
   :root {
     --bg: #0e1116;
@@ -20,8 +20,6 @@
     --green-soft: rgba(63, 185, 80, 0.14);
     --purple: #bc8cff;
     --purple-soft: rgba(188, 140, 255, 0.14);
-    --pink: #f778ba;
-    --pink-soft: rgba(247, 120, 186, 0.14);
     --mono: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
     --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   }
@@ -41,8 +39,6 @@
       --green-soft: rgba(26, 127, 55, 0.1);
       --purple: #8250df;
       --purple-soft: rgba(130, 80, 223, 0.1);
-      --pink: #bf3989;
-      --pink-soft: rgba(191, 57, 137, 0.1);
     }
   }
   * { box-sizing: border-box; }
@@ -51,154 +47,62 @@
     font-family: var(--sans);
     background: var(--bg);
     color: var(--text);
-    line-height: 1.55;
+    line-height: 1.5;
     -webkit-font-smoothing: antialiased;
   }
   .wrap {
-    max-width: 1220px;
+    max-width: 1080px;
     margin: 0 auto;
-    padding: 32px 20px 64px;
+    padding: 36px 20px 56px;
   }
   header {
-    border-bottom: 1px solid var(--border);
-    padding-bottom: 24px;
-    margin-bottom: 32px;
-  }
-  .eyebrow {
-    font-family: var(--mono);
-    font-size: 12px;
-    text-transform: uppercase;
-    letter-spacing: 0.08em;
-    color: var(--accent);
-    margin-bottom: 8px;
+    margin-bottom: 28px;
   }
   h1 {
-    font-size: clamp(26px, 4vw, 38px);
-    line-height: 1.15;
-    margin: 0 0 12px;
+    font-size: clamp(24px, 3.5vw, 34px);
+    margin: 0 0 8px;
     letter-spacing: -0.02em;
   }
-  .lead {
+  .sub {
     color: var(--muted);
-    font-size: 16px;
-    max-width: 78ch;
-    margin: 0 0 16px;
+    margin: 0;
+    font-size: 15px;
+    max-width: 70ch;
   }
-  .machine-pills {
+  .bar-row {
     display: flex;
     flex-wrap: wrap;
-    gap: 10px;
-    margin-top: 14px;
-  }
-  .pill {
-    display: inline-flex;
+    justify-content: space-between;
     align-items: center;
-    gap: 8px;
-    padding: 6px 12px;
-    border-radius: 999px;
-    background: var(--surface);
-    border: 1px solid var(--border);
-    font-size: 13px;
+    gap: 10px;
+    margin: 28px 0 12px;
   }
-  .pill .dot {
-    width: 8px;
-    height: 8px;
-    border-radius: 50%;
-  }
-  .dot-m4 { background: var(--blue); }
-  .dot-i9 { background: var(--accent); }
   h2 {
-    font-size: 22px;
-    margin: 40px 0 10px;
+    font-size: 17px;
+    margin: 0;
     letter-spacing: -0.01em;
   }
-  h3 {
-    font-size: 16px;
-    margin: 0 0 6px;
-  }
-  .section-intro {
+  .meta-note {
+    font-size: 12.5px;
     color: var(--muted);
-    margin: 0 0 18px;
-    max-width: 82ch;
-    font-size: 15px;
-  }
-  .grid-3 {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(290px, 1fr));
-    gap: 16px;
-    margin: 16px 0 24px;
-  }
-  .grid-2 {
-    display: grid;
-    grid-template-columns: repeat(auto-fit, minmax(340px, 1fr));
-    gap: 16px;
-    margin: 16px 0 24px;
-  }
-  .card {
-    background: var(--surface);
-    border: 1px solid var(--border);
-    border-radius: 12px;
-    padding: 18px 20px;
-  }
-  .card p {
-    margin: 8px 0;
-    font-size: 14px;
-    color: var(--muted);
-  }
-  .card ul {
-    margin: 10px 0 0;
-    padding-left: 18px;
-    font-size: 13.5px;
-    color: var(--muted);
-  }
-  .card li { margin: 5px 0; }
-  .card strong { color: var(--text); }
-  .badge {
-    display: inline-block;
     font-family: var(--mono);
-    font-size: 11px;
-    padding: 2px 7px;
-    border-radius: 6px;
-    font-weight: 600;
-    vertical-align: middle;
   }
-  .b-koblitz { background: var(--accent-soft); color: var(--accent); }
-  .b-edwards { background: var(--green-soft); color: var(--green); }
-  .b-nist { background: var(--blue-soft); color: var(--blue); }
-  .b-pq { background: var(--purple-soft); color: var(--purple); }
-  .b-base { background: var(--surface-2); color: var(--muted); }
-  .callout {
-    background: var(--surface);
-    border-left: 3px solid var(--accent);
-    border-top: 1px solid var(--border);
-    border-right: 1px solid var(--border);
-    border-bottom: 1px solid var(--border);
-    border-radius: 0 10px 10px 0;
-    padding: 14px 18px;
-    margin: 18px 0;
-    font-size: 14px;
-    color: var(--muted);
-  }
-  .callout strong { color: var(--text); }
   .controls {
     display: flex;
     flex-wrap: wrap;
-    align-items: center;
-    gap: 8px;
-    margin: 14px 0 12px;
+    gap: 6px;
   }
   .btn {
     background: var(--surface);
     color: var(--muted);
     border: 1px solid var(--border);
-    border-radius: 8px;
-    padding: 6px 12px;
-    font-size: 13px;
+    border-radius: 7px;
+    padding: 5px 10px;
+    font-size: 12.5px;
     cursor: pointer;
     font-family: var(--sans);
-    transition: all 0.12s ease;
   }
-  .btn:hover { color: var(--text); border-color: var(--muted); }
+  .btn:hover { color: var(--text); }
   .btn.active {
     background: var(--accent-soft);
     color: var(--accent);
@@ -209,7 +113,7 @@
     overflow-x: auto;
     background: var(--surface);
     border: 1px solid var(--border);
-    border-radius: 12px;
+    border-radius: 10px;
   }
   table {
     width: 100%;
@@ -227,11 +131,9 @@
     background: var(--surface-2);
     color: var(--muted);
     font-weight: 600;
-    font-size: 12px;
+    font-size: 11.5px;
     text-transform: uppercase;
     letter-spacing: 0.04em;
-    position: sticky;
-    top: 0;
   }
   th.num, td.num {
     text-align: right;
@@ -241,129 +143,135 @@
   th.sortable { cursor: pointer; user-select: none; }
   th.sortable:hover { color: var(--text); }
   tbody tr:hover { background: var(--surface-2); }
-  .name-cell { font-weight: 600; }
-  .sub-meta {
+  .name { font-weight: 600; }
+  .impl {
     display: block;
     font-weight: 400;
-    font-size: 11.5px;
+    font-size: 11px;
     color: var(--muted);
     font-family: var(--mono);
   }
-  .bar-cell {
-    min-width: 150px;
+  .badge {
+    display: inline-block;
+    font-family: var(--mono);
+    font-size: 10.5px;
+    padding: 2px 6px;
+    border-radius: 5px;
+    font-weight: 600;
   }
+  .b-k { background: var(--accent-soft); color: var(--accent); }
+  .b-ed { background: var(--green-soft); color: var(--green); }
+  .b-nist { background: var(--blue-soft); color: var(--blue); }
+  .b-pq { background: var(--purple-soft); color: var(--purple); }
+  .b-base { background: var(--surface-2); color: var(--muted); }
+  .muted { color: var(--muted); }
+  .hi { color: var(--green); font-weight: 600; }
   .bar-track {
+    width: 96px;
+    height: 8px;
     background: var(--surface-2);
     border-radius: 4px;
-    height: 10px;
-    width: 100%;
     overflow: hidden;
+    display: inline-block;
+    vertical-align: middle;
   }
-  .bar-fill {
-    height: 100%;
-    border-radius: 4px;
+  .bar-fill { height: 100%; border-radius: 4px; }
+  .f-k { background: var(--accent); }
+  .f-ed { background: var(--green); }
+  .f-nist { background: var(--blue); }
+  .f-pq { background: var(--purple); }
+  .f-base { background: var(--muted); }
+  .cards {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
+    gap: 12px;
+    margin-top: 12px;
   }
-  .bar-ec { background: var(--blue); }
-  .bar-k { background: var(--accent); }
-  .bar-ed { background: var(--green); }
-  .bar-pq { background: var(--purple); }
-  .ratio {
+  .card {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 10px;
+    padding: 14px 16px;
+  }
+  .card h3 {
+    font-size: 14px;
+    margin: 6px 0 4px;
+  }
+  .card p {
+    margin: 0;
+    font-size: 13px;
     color: var(--muted);
-    font-size: 12px;
   }
-  .fast { color: var(--green); font-weight: 600; }
-  .slow { color: var(--pink); }
-  .m4-col { border-left: 1px solid var(--border); }
-  .i9-col { border-left: 1px solid var(--border); }
   code {
     font-family: var(--mono);
     font-size: 0.9em;
     background: var(--surface-2);
-    padding: 1px 5px;
+    padding: 1px 4px;
     border-radius: 4px;
   }
   footer {
-    margin-top: 48px;
-    padding-top: 20px;
+    margin-top: 32px;
+    padding-top: 16px;
     border-top: 1px solid var(--border);
+    font-size: 12.5px;
     color: var(--muted);
-    font-size: 13px;
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    gap: 8px;
   }
   footer a { color: var(--blue); text-decoration: none; }
-  footer a:hover { text-decoration: underline; }
 </style>
 </head>
 <body>
 <div class="wrap">
   <header>
-    <div class="eyebrow">Bitcoin Cryptography Upgrade — Benchmark &amp; Design Comparison</div>
     <h1>Big Bitcoin Curves &amp; SHRINCS</h1>
-    <p class="lead">
-      A side-by-side comparison of the larger elliptic-curve proposals (<strong>secp384k1 / 512k1</strong>,
-      <strong>Finney-384 / 512</strong>, <strong>bk383 / bk511</strong>, <strong>Decaf448</strong>,
-      <strong>P-521 Schnorr</strong>) alongside <strong>SHRINCS</strong> (stateful &amp; stateless post-quantum
-      hash-based signatures). Every candidate runs through one unified Rust harness calling the
-      <strong>canonical upstream implementations</strong>.
+    <p class="sub">
+      Sizes and speeds of Bitcoin's larger-curve proposals and post-quantum SHRINCS, measured through one harness
+      calling canonical upstream implementations on an Apple M4 Max.
     </p>
-    <div class="machine-pills">
-      <span class="pill"><span class="dot dot-m4"></span><strong>Apple M4 Max</strong> &middot; ARM64 macOS (HW SHA-256)</span>
-      <span class="pill"><span class="dot dot-i9"></span><strong>Intel Core i9-10850K</strong> &middot; x86_64 Debian 13 (no SHA-NI)</span>
-    </div>
   </header>
 
-  <div class="callout">
-    <strong>Quantum caveat:</strong> Every elliptic curve on this page falls to Shor's algorithm.
-    Larger curves (~191-bit to ~260-bit classical rho security) are proposed as a <em>classical security hedge</em>
-    and are typically paired with a hash-based post-quantum scheme such as <strong>SHRINCS</strong>.
+  <!-- 1. UNIFIED SIZES + TIMINGS TABLE -->
+  <div class="bar-row">
+    <div>
+      <h2>Sizes &amp; Timings</h2>
+      <div class="meta-note">Apple M4 Max &middot; best of 3 medians &middot; click headers to sort</div>
+    </div>
+    <div class="controls" id="filters">
+      <button class="btn active" data-f="canonical">Canonical (10)</button>
+      <button class="btn" data-f="all">All (16)</button>
+      <button class="btn" data-f="k">Koblitz</button>
+      <button class="btn" data-f="ec">EC Only</button>
+      <button class="btn" data-f="pq">PQ Only</button>
+    </div>
   </div>
 
-  <!-- SECTION 1: THE THREE KOBLITZ FAMILIES -->
-  <h2>1. The Three Koblitz (<code>j = 0</code>) Curve Families</h2>
-  <p class="section-intro">
-    Three separate proposals generalize Bitcoin's <code>secp256k1</code> (<code>j = 0</code>, GLV endomorphism)
-    to the 384-bit and 512-bit security tiers. On identical field arithmetic, all three of the same bit-width
-    perform <strong>within ~3–5% of each other</strong> — the choice between them is about parameter-selection
-    rules, key encoding, hashing, and ecosystem goals rather than raw arithmetic speed.
-  </p>
+  <div class="table-wrap">
+    <table id="main-table">
+      <thead>
+        <tr>
+          <th class="sortable" data-k="id">Scheme</th>
+          <th>Type</th>
+          <th class="num sortable" data-k="pk">PK</th>
+          <th class="num sortable" data-k="sig">Sig</th>
+          <th class="num sortable" data-k="total">Size</th>
+          <th class="num sortable" data-k="sign">Sign</th>
+          <th class="num sortable" data-k="verify">Verify</th>
+          <th class="num sortable" data-k="ratio">&divide; 256k1</th>
+          <th class="num sortable" data-k="batch">Batch 256/sig</th>
+        </tr>
+      </thead>
+      <tbody id="main-body"></tbody>
+    </table>
+  </div>
 
-  <div class="grid-3">
-    <div class="card">
-      <span class="badge b-koblitz">Calle &middot; secp384k1 / secp512k1</span>
-      <h3>Minimal-delta <code>libsecp256k1</code> port</h3>
-      <p>Proposed by Calle (<code>callebtc</code>). Direct C forks of <code>libsecp256k1</code> with as few structural changes as possible.</p>
-      <ul>
-        <li><strong>Equation:</strong> smallest <code>b</code> that works (<code>y&sup2; = x&sup3; + 10</code> and <code>x&sup3; + 3</code>).</li>
-        <li><strong>Generator <code>G</code>:</strong> hashed deterministically (<code>SHA-384</code> / <code>SHA-512</code>).</li>
-        <li><strong>Public keys:</strong> 48 B / 64 B <strong>x-only</strong> (BIP-340 style, even-<code>y</code> negation rules).</li>
-        <li><strong>Hash:</strong> tagged <code>SHA-384</code> / <code>SHA-512</code>.</li>
-        <li><strong>Trade-off:</strong> closest drop-in to BIP-340 / Taproot, but introduces SHA-384/512 and retains x-only parity negation quirks.</li>
-      </ul>
-    </div>
-
-    <div class="card">
-      <span class="badge b-koblitz">roasbeef &middot; Finney-384 / Finney-512</span>
-      <h3><code>y&sup2; = x&sup3; + 7</code> + 2-cycle partner</h3>
-      <p>Proposed by Olaoluwa Osuntokun (<code>roasbeef</code>). Keeps Bitcoin's exact curve equation and pairs each curve with a 2-cycle partner ("Hal") for recursive proofs.</p>
-      <ul>
-        <li><strong>Equation:</strong> fixes <code>b = 7</code> (<code>y&sup2; = x&sup3; + 7</code>), picking the smallest <code>c</code> that works.</li>
-        <li><strong>Generator <code>G</code>:</strong> smallest <code>x</code> on the curve (<code>x = 1</code>).</li>
-        <li><strong>Public keys:</strong> 48 B / 64 B <strong>x-only</strong> (BIP-340 style).</li>
-        <li><strong>Hash:</strong> tagged <code>SHA-384</code> / <code>SHA-512</code>.</li>
-        <li><strong>Trade-off:</strong> canonical Go + Lean reference (benchmarked here via our cross-checked pure-Rust crate); 2-cycle enables ZK/proof recursion, at the cost of a slightly larger prime offset <code>c</code>.</li>
-      </ul>
-    </div>
-
-    <div class="card">
-      <span class="badge b-koblitz">Brandon Black &middot; bk383 / bk511</span>
-      <h3>1-bit narrower for a free parity bit</h3>
-      <p>Proposed by Brandon Black (<code>rbitcoin-org/libbkcurves</code>). Drops 1 bit of field width so compressed full <code>(x, y)</code> keys still fit in 48 B / 64 B.</p>
-      <ul>
-        <li><strong>Equation:</strong> smallest <code>b</code> (<code>y&sup2; = x&sup3; + 14</code> and <code>x&sup3; + 3</code>).</li>
-        <li><strong>Generator <code>G</code>:</strong> smallest <code>x</code> on the curve.</li>
-        <li><strong>Public keys:</strong> 48 B / 64 B <strong>full <code>(x, y)</code></strong> — bit 7 of byte 0 carries <code>y</code>-parity with zero extra bytes!</li>
-        <li><strong>Hash:</strong> <strong>paired SHA-256 only</strong> (reuses Bitcoin's existing SHA-256).</li>
-        <li><strong>Trade-off:</strong> eliminates x-only parity negation bugs across Schnorr, MuSig2, and Silent Payments; fastest C verify in our benchmarks (2.05&times; / 3.49&times; <code>libsecp256k1</code>).</li>
-      </ul>
+  <!-- 2. THREE KOBLITZ CURVES TRADE-OFFS -->
+  <div class="bar-row" style="margin-top: 34px;">
+    <div>
+      <h2>The Three Koblitz (<code>j = 0</code>) Proposals</h2>
+      <div class="meta-note">Same size = same arithmetic speed (~3% apart). Differences are rules, encoding, and hashing.</div>
     </div>
   </div>
 
@@ -371,365 +279,176 @@
     <table>
       <thead>
         <tr>
-          <th>Design dimension</th>
-          <th>Calle (secp384k1 / secp512k1)</th>
+          <th></th>
+          <th>Calle (secp384k1 / 512k1)</th>
           <th>Finney (384 / 512)</th>
           <th>Brandon Black (bk383 / bk511)</th>
         </tr>
       </thead>
       <tbody>
         <tr>
-          <td class="name-cell">Field primes</td>
-          <td><code>2^384 &minus; 25,454,517</code> / <code>2^512 &minus; 115,401,765</code></td>
-          <td><code>2^384 &minus; 225,114,369</code> / <code>2^512 &minus; 314,258,493</code></td>
-          <td><code>2^383 &minus; 1,694,677</code> / <code>2^511 &minus; 66,464,101</code></td>
-        </tr>
-        <tr>
-          <td class="name-cell">Curve constant <code>b</code></td>
+          <td class="name">Equation <code>b</code></td>
           <td>Smallest (<code>10</code> / <code>3</code>)</td>
-          <td>Fixed at Bitcoin's <code>7</code></td>
+          <td>Bitcoin's <code>7</code></td>
           <td>Smallest (<code>14</code> / <code>3</code>)</td>
         </tr>
         <tr>
-          <td class="name-cell">Generator <code>G</code></td>
+          <td class="name">Generator <code>G</code></td>
           <td>Hash-derived</td>
           <td>Smallest <code>x</code></td>
           <td>Smallest <code>x</code></td>
         </tr>
         <tr>
-          <td class="name-cell">Public-key encoding</td>
-          <td>x-only (48 B / 64 B)</td>
-          <td>x-only (48 B / 64 B)</td>
-          <td><strong>Full <code>(x, y)</code> via spare top bit</strong> (48 B / 64 B)</td>
+          <td class="name">Public key</td>
+          <td>x-only (48 / 64 B)</td>
+          <td>x-only (48 / 64 B)</td>
+          <td><strong>Full <code>(x, y)</code> via spare top bit</strong> (48 / 64 B)</td>
         </tr>
         <tr>
-          <td class="name-cell">Signature hash</td>
-          <td>Tagged SHA-384 / SHA-512</td>
-          <td>Tagged SHA-384 / SHA-512</td>
+          <td class="name">Hash</td>
+          <td>SHA-384 / SHA-512</td>
+          <td>SHA-384 / SHA-512</td>
           <td><strong>Paired SHA-256 only</strong></td>
         </tr>
         <tr>
-          <td class="name-cell">Shared structural risk</td>
-          <td colspan="3">All three are <code>j = 0</code> (CM discriminant <code>D = &minus;3</code>) curves with twists of order <code>3&middot;prime</code> (mandatory on-curve decoding).</td>
+          <td class="name">Headline pitch</td>
+          <td>Minimal-delta <code>libsecp256k1</code> port</td>
+          <td><code>y&sup2;=x&sup3;+7</code> + 2-cycle partner ("Hal")</td>
+          <td>No x-only parity quirks, reuses SHA-256</td>
         </tr>
       </tbody>
     </table>
   </div>
 
-  <!-- SECTION 2: NON-KOBLITZ & POST-QUANTUM -->
-  <h2>2. Non-Koblitz Curves &amp; Post-Quantum (SHRINCS)</h2>
-  <div class="grid-3">
+  <!-- 3. NON-KOBLITZ + PQ IN ONE GLANCE -->
+  <div class="bar-row" style="margin-top: 34px;">
+    <h2>Other Candidates</h2>
+  </div>
+  <div class="cards">
     <div class="card">
-      <span class="badge b-edwards">Decaf448 &middot; bitcoin-decaf-rs</span>
-      <h3>~223-bit Edwards, SafeCurves-complete</h3>
-      <p>Built on the golden-ratio prime <code>2^448 &minus; 2^224 &minus; 1</code> with cofactor removed by Decaf (RFC 9496). Avoids the <code>j = 0</code> / <code>D = &minus;3</code> structure shared by all Koblitz curves.</p>
-      <ul>
-        <li><strong>Sizes:</strong> 56 B pk, 112 B sig (sits right between 384-bit and 512-bit).</li>
-        <li><strong>Speed:</strong> No GLV endomorphism, yet pure-Rust <code>bitcoin-decaf</code> verifies in <strong>79.7 &micro;s</strong> (M4) and batch-verifies in <strong>43.3 &micro;s/sig</strong> — fastest batch verify in the suite.</li>
-      </ul>
+      <span class="badge b-ed">~223-bit Edwards</span>
+      <h3>Decaf448</h3>
+      <p>Avoids <code>j = 0</code> / <code>D = &minus;3</code>; golden-ratio prime, cofactor-free, SafeCurves-complete. Fastest batch verify (43.3 &micro;s/sig).</p>
     </div>
-
     <div class="card">
-      <span class="badge b-nist">P-521 Schnorr &middot; p521-schnorr</span>
-      <h3>~260-bit NIST prime curve + BIP-340 Schnorr</h3>
-      <p>The largest standardized prime curve (Mersenne prime <code>2^521 &minus; 1</code>), paired with a custom C BIP-340-style Schnorr, MuSig2, and FROST library using 58-bit constant-time RCB math.</p>
-      <ul>
-        <li><strong>Sizes:</strong> 66 B x-only pk, 132 B sig (SHAKE256).</li>
-        <li><strong>Speed:</strong> Fast keygen (<strong>63.9 &micro;s</strong>), sign (<strong>66.6 &micro;s</strong>), decode (<strong>6.46 &micro;s</strong>), and batch verify (<strong>65.0 &micro;s/sig</strong> on M4, <strong>0.24&times;</strong> single); single verify (266 &micro;s) still uses CT scalar mul.</li>
-      </ul>
+      <span class="badge b-nist">~260-bit NIST</span>
+      <h3>P-521 Schnorr</h3>
+      <p>Standardized Mersenne prime (<code>2^521&minus;1</code>) with BIP-340 Schnorr. Fast sign (67 &micro;s) and batch verify (65 &micro;s/sig); single verify still unoptimized.</p>
     </div>
-
     <div class="card">
-      <span class="badge b-pq">SHRINCS &middot; shrincs-cpp (SHRINCS_B32)</span>
-      <h3>Post-quantum stateful + stateless hash-based</h3>
-      <p>Blockstream Research's hybrid hash-based PQ scheme: tiny stateful signatures for normal single-use spends, with a stateless fallback if state is ever lost.</p>
-      <ul>
-        <li><strong>Sizes:</strong> <strong>32 B</strong> pk; <strong>324 B</strong> stateful sig (<code>q = 0</code>, +16 B per leaf level); <strong>3,680 B</strong> stateless sig.</li>
-        <li><strong>Speed:</strong> Stateful verify is <strong>76.1 &micro;s</strong> on M4 Max (HW SHA-256), but <strong>291.6 &micro;s</strong> on i9-10850K (no SHA-NI). Stateless sign is <strong>315 ms</strong> (M4) / <strong>1,143 ms</strong> (i9).</li>
-      </ul>
+      <span class="badge b-pq">128-bit Post-Quantum</span>
+      <h3>SHRINCS (B32)</h3>
+      <p>Hash-based PQ: 32 B pk, 324 B stateful sig (76 &micro;s verify on ARM64), 3,680 B stateless fallback (315 ms sign). No Shor vulnerability.</p>
     </div>
-  </div>
-
-  <!-- SECTION 3: SIGNATURE & KEY SIZES -->
-  <h2>3. Key &amp; Signature Sizes Side-by-Side</h2>
-  <p class="section-intro">
-    On-chain footprint directly impacts block weight and fee cost. Bars below are scaled to the largest
-    elliptic-curve signature (132 B) for EC curves, and capped with exact byte labels for SHRINCS.
-  </p>
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr>
-          <th>Scheme</th>
-          <th>Category</th>
-          <th class="num">Security</th>
-          <th class="num">Public Key</th>
-          <th class="num">Signature</th>
-          <th class="num">PK + Sig</th>
-          <th class="num">&divide; secp256k1</th>
-          <th class="bar-cell">Relative Witness Size</th>
-        </tr>
-      </thead>
-      <tbody id="sizes-body"></tbody>
-    </table>
-  </div>
-
-  <!-- SECTION 4: COMBINED SIZES & TIMINGS -->
-  <h2>4. Sizes &amp; Timings Side-by-Side (M4 Max vs. Intel i9-10850K)</h2>
-  <p class="section-intro">
-    Every row runs through the same Rust harness (best of three medians; <code>finneycurves</code> on its
-    default <code>solinas</code> field backend). Click any column header to sort, or filter by category.
-  </p>
-
-  <div class="controls" id="filter-bar">
-    <button class="btn active" data-filter="all">All (16)</button>
-    <button class="btn" data-filter="canonical">Canonical Upstreams</button>
-    <button class="btn" data-filter="koblitz">Koblitz (j=0)</button>
-    <button class="btn" data-filter="ec">Elliptic Curves Only</button>
-    <button class="btn" data-filter="pq">Post-Quantum (SHRINCS)</button>
-  </div>
-
-  <div class="table-wrap">
-    <table id="bench-table">
-      <thead>
-        <tr>
-          <th rowspan="2" class="sortable" data-key="name">Scheme</th>
-          <th rowspan="2" class="num sortable" data-key="totalBytes">PK / Sig</th>
-          <th colspan="4" class="m4-col" style="text-align:center; color: var(--blue);">Apple M4 Max (ARM64, HW SHA-256)</th>
-          <th colspan="4" class="i9-col" style="text-align:center; color: var(--accent);">Intel i9-10850K (x86_64, no SHA-NI)</th>
-        </tr>
-        <tr>
-          <th class="num sortable m4-col" data-key="m4Keygen">Keygen</th>
-          <th class="num sortable" data-key="m4Sign">Sign</th>
-          <th class="num sortable" data-key="m4Verify">Verify</th>
-          <th class="num sortable" data-key="m4Ratio">&divide; 256k1</th>
-          <th class="num sortable i9-col" data-key="i9Keygen">Keygen</th>
-          <th class="num sortable" data-key="i9Sign">Sign</th>
-          <th class="num sortable" data-key="i9Verify">Verify</th>
-          <th class="num sortable" data-key="i9Ratio">&divide; 256k1</th>
-        </tr>
-      </thead>
-      <tbody id="bench-body"></tbody>
-    </table>
-  </div>
-
-  <div class="callout">
-    <strong>Cross-architecture takeaway (ARM64 vs. x86_64):</strong>
-    On elliptic curves, the Apple M4 Max is consistently <strong>1.7&times;–2.3&times; faster</strong> than the Intel
-    i9-10850K, and the relative verification ratios vs. <code>libsecp256k1</code> barely move
-    (<code>bk383</code>: 2.05&times; vs. 2.13&times;; <code>secp384k1 C</code>: 2.46&times; vs. 2.63&times;;
-    <code>bk511</code>: 3.49&times; vs. 3.87&times;).
-    For <strong>SHRINCS</strong>, however, hardware SHA-256 instructions matter hugely: without SHA-NI on the
-    10th-gen Intel CPU, SHRINCS is <strong>3.6&times;–3.8&times; slower</strong> than on the M4 Max, pushing stateful
-    verify from 4.65&times; to <strong>9.81&times;</strong> <code>libsecp256k1</code> and stateless sign past <strong>1.14 seconds</strong>.
-  </div>
-
-  <!-- SECTION 5: BATCH VERIFICATION -->
-  <h2>5. Batch Verification (Batch of 256, &micro;s per signature)</h2>
-  <p class="section-intro">
-    For implementations that expose batch verification (<code>finneycurves</code>, <code>bitcoin-decaf</code>,
-    and <code>p521-schnorr</code>), multi-scalar multiplication amortizes verification cost across a block.
-  </p>
-  <div class="table-wrap">
-    <table>
-      <thead>
-        <tr>
-          <th rowspan="2">Scheme</th>
-          <th colspan="3" class="m4-col" style="text-align:center; color: var(--blue);">Apple M4 Max</th>
-          <th colspan="3" class="i9-col" style="text-align:center; color: var(--accent);">Intel i9-10850K</th>
-        </tr>
-        <tr>
-          <th class="num m4-col">Single</th>
-          <th class="num">Batch 256 / sig</th>
-          <th class="num">Speedup</th>
-          <th class="num i9-col">Single</th>
-          <th class="num">Batch 256 / sig</th>
-          <th class="num">Speedup</th>
-        </tr>
-      </thead>
-      <tbody id="batch-body"></tbody>
-    </table>
   </div>
 
   <footer>
-    <p>
-      <strong>Pinned upstreams:</strong>
-      <code>callebtc/secp384k1@5ec15792</code> &middot;
-      <code>callebtc/libsecp512k1@640118fa</code> &middot;
-      <code>rbitcoin-org/libbkcurves@f32d7f90</code> &middot;
-      <code>erskingardner/bitcoin-decaf-rs@a7067633</code> &middot;
-      <code>erskingardner/p521-schnorr@71ab69b1</code> &middot;
-      <code>BlockstreamResearch/shrincs-cpp@7643d953</code>.
-    </p>
-    <p>
-      Reproduce locally: <code>./scripts/fetch-extern.sh &amp;&amp; cargo run --release --bin report</code>.
-      Raw snapshots: <a href="../results/apple-m4-max-canonical.md">Apple M4 Max</a> &middot;
-      <a href="../results/intel-i9-10850k-canonical.md">Intel Core i9-10850K</a>.
-    </p>
+    <span>All elliptic curves fall to Shor's algorithm; larger curves hedge classical security only.</span>
+    <span>
+      <code>./scripts/fetch-extern.sh &amp;&amp; cargo run --release --bin report</code> &middot;
+      <a href="../results/apple-m4-max-canonical.md">M4 Max raw</a> &middot;
+      <a href="../results/intel-i9-10850k-canonical.md">Linux x86_64 raw</a>
+    </span>
   </footer>
 </div>
 
 <script>
 const ROWS = [
-  { id: "secp256k1", impl: "libsecp256k1 (C)", cat: "base", canonical: true, ec: true, koblitz: true, sec: "~128-bit", pk: 32, sig: 64, m4: [7.9, 8.6, 16.4, 2.33], i9: [13.1, 14.4, 29.7, 3.20] },
-  { id: "secp256k1 (k256)", impl: "RustCrypto k256 (Rust)", cat: "base", canonical: false, ec: true, koblitz: true, sec: "~128-bit", pk: 32, sig: 64, m4: [24.9, 25.5, 28.2, 3.32], i9: [45.5, 48.2, 54.9, 4.75] },
-  { id: "secp384k1 (C)", impl: "callebtc/secp384k1 (C)", cat: "koblitz", canonical: true, ec: true, koblitz: true, sec: "~191-bit", pk: 48, sig: 96, m4: [17.6, 18.1, 40.4, 5.50], i9: [33.6, 34.9, 78.2, 8.54] },
-  { id: "secp384k1 (Rust)", impl: "finneycurves (Rust)", cat: "koblitz", canonical: false, ec: true, koblitz: true, sec: "~191-bit", pk: 48, sig: 96, m4: [38.7, 39.6, 78.1, 5.45], i9: [67.9, 69.6, 115.2, 8.15] },
-  { id: "finney384", impl: "finneycurves (Rust)", cat: "koblitz", canonical: true, ec: true, koblitz: true, sec: "~191-bit", pk: 48, sig: 96, m4: [38.8, 39.4, 78.2, 5.37], i9: [67.8, 69.4, 115.6, 7.98] },
-  { id: "bk383", impl: "rbitcoin-org/libbkcurves (C)", cat: "koblitz", canonical: true, ec: true, koblitz: true, sec: "~190.5-bit", pk: 48, sig: 96, m4: [18.1, 21.2, 33.6, 4.25], i9: [31.8, 37.0, 63.5, 7.03] },
-  { id: "decaf448", impl: "bitcoin-decaf-rs (Rust)", cat: "edwards", canonical: true, ec: true, koblitz: false, sec: "~223-bit", pk: 56, sig: 112, m4: [49.4, 51.2, 79.7, 7.18], i9: [98.7, 102.7, 183.0, 14.78] },
-  { id: "ed448", impl: "ed448-goldilocks (Rust)", cat: "edwards", canonical: false, ec: true, koblitz: false, sec: "~223-bit", pk: 57, sig: 114, m4: [269.6, 276.6, 709.6, 95.49], i9: [433.9, 443.9, 1119.0, 136.05] },
-  { id: "secp512k1 (C)", impl: "callebtc/libsecp512k1 (C)", cat: "koblitz", canonical: true, ec: true, koblitz: true, sec: "~255-bit", pk: 64, sig: 128, m4: [31.3, 32.0, 72.2, 8.05], i9: [60.4, 61.8, 145.4, 15.48] },
-  { id: "secp512k1 (Rust)", impl: "finneycurves (Rust)", cat: "koblitz", canonical: false, ec: true, koblitz: true, sec: "~255-bit", pk: 64, sig: 128, m4: [70.8, 69.6, 133.8, 10.72], i9: [129.5, 131.6, 223.2, 19.44] },
-  { id: "finney512", impl: "finneycurves (Rust)", cat: "koblitz", canonical: true, ec: true, koblitz: true, sec: "~255-bit", pk: 64, sig: 128, m4: [68.1, 69.1, 135.9, 10.71], i9: [129.7, 131.8, 225.2, 19.35] },
-  { id: "bk511", impl: "rbitcoin-org/libbkcurves (C)", cat: "koblitz", canonical: true, ec: true, koblitz: true, sec: "~254.5-bit", pk: 64, sig: 128, m4: [34.7, 37.7, 57.1, 7.00], i9: [58.8, 64.4, 115.2, 13.42] },
-  { id: "p521-schnorr", impl: "erskingardner/p521-schnorr (C)", cat: "nist", canonical: true, ec: true, koblitz: false, sec: "~260-bit", pk: 66, sig: 132, m4: [63.9, 66.6, 266.4, 6.46], i9: [125.4, 130.6, 510.3, 10.71] },
-  { id: "p521 (ECDSA)", impl: "RustCrypto p521 (Rust)", cat: "nist", canonical: false, ec: true, koblitz: false, sec: "~260-bit", pk: 67, sig: 132, m4: [246.0, 262.2, 270.6, 9.98], i9: [531.0, 556.1, 581.0, 20.18] },
-  { id: "shrincs (stateful, q=0)", impl: "shrincs-cpp (C++, SHRINCS_B32)", cat: "pq", canonical: true, ec: false, koblitz: false, sec: "128-bit PQ", pk: 32, sig: 324, m4: [70859.1, 32193.4, 76.1, 0.0], i9: [271714.4, 123998.7, 291.6, 0.0] },
-  { id: "shrincs (stateless)", impl: "shrincs-cpp (C++, SHRINCS_B32)", cat: "pq", canonical: true, ec: false, koblitz: false, sec: "128-bit PQ", pk: 32, sig: 3680, m4: [70773.9, 315413.5, 319.4, 0.0], i9: [271547.0, 1142723.9, 1222.8, 0.0] }
+  { id: "secp256k1", impl: "libsecp256k1 (C)", t: "base", canon: true, pk: 32, sig: 64, sign: 8.6, ver: 16.4, batch: null },
+  { id: "secp256k1 (k256)", impl: "RustCrypto k256", t: "base", canon: false, pk: 32, sig: 64, sign: 25.5, ver: 28.2, batch: null },
+  { id: "secp384k1 (C)", impl: "callebtc (C)", t: "k", canon: true, pk: 48, sig: 96, sign: 18.1, ver: 40.4, batch: null },
+  { id: "secp384k1 (Rust)", impl: "finneycurves (Rust)", t: "k", canon: false, pk: 48, sig: 96, sign: 39.6, ver: 78.1, batch: 66.4 },
+  { id: "finney384", impl: "finneycurves (Rust)", t: "k", canon: true, pk: 48, sig: 96, sign: 39.4, ver: 78.2, batch: 67.4 },
+  { id: "bk383", impl: "libbkcurves (C)", t: "k", canon: true, pk: 48, sig: 96, sign: 21.2, ver: 33.6, batch: null },
+  { id: "decaf448", impl: "bitcoin-decaf (Rust)", t: "ed", canon: true, pk: 56, sig: 112, sign: 51.2, ver: 79.7, batch: 43.3 },
+  { id: "ed448", impl: "ed448-goldilocks", t: "ed", canon: false, pk: 57, sig: 114, sign: 276.6, ver: 709.6, batch: null },
+  { id: "secp512k1 (C)", impl: "callebtc (C)", t: "k", canon: true, pk: 64, sig: 128, sign: 32.0, ver: 72.2, batch: null },
+  { id: "secp512k1 (Rust)", impl: "finneycurves (Rust)", t: "k", canon: false, pk: 64, sig: 128, sign: 69.6, ver: 133.8, batch: 115.0 },
+  { id: "finney512", impl: "finneycurves (Rust)", t: "k", canon: true, pk: 64, sig: 128, sign: 69.1, ver: 135.9, batch: 114.9 },
+  { id: "bk511", impl: "libbkcurves (C)", t: "k", canon: true, pk: 64, sig: 128, sign: 37.7, ver: 57.1, batch: null },
+  { id: "p521-schnorr", impl: "p521-schnorr (C)", t: "nist", canon: true, pk: 66, sig: 132, sign: 66.6, ver: 266.4, batch: 65.0 },
+  { id: "p521 (ECDSA)", impl: "RustCrypto p521", t: "nist", canon: false, pk: 67, sig: 132, sign: 262.2, ver: 270.6, batch: null },
+  { id: "shrincs (stateful q=0)", impl: "shrincs-cpp (C++)", t: "pq", canon: true, pk: 32, sig: 324, sign: 32193.4, ver: 76.1, batch: null },
+  { id: "shrincs (stateless)", impl: "shrincs-cpp (C++)", t: "pq", canon: true, pk: 32, sig: 3680, sign: 315413.5, ver: 319.4, batch: null }
 ];
 
-const BATCH = [
-  { id: "secp384k1 (Rust)", m4s: 78.1, m4b: 66.4, i9s: 115.2, i9b: 104.7 },
-  { id: "finney384", m4s: 78.2, m4b: 67.4, i9s: 115.6, i9b: 104.2 },
-  { id: "decaf448", m4s: 79.7, m4b: 43.3, i9s: 183.0, i9b: 101.4, hi: true },
-  { id: "secp512k1 (Rust)", m4s: 133.8, m4b: 115.0, i9s: 223.2, i9b: 198.3 },
-  { id: "finney512", m4s: 135.9, m4b: 114.9, i9s: 225.2, i9b: 198.4 },
-  { id: "p521-schnorr", m4s: 266.4, m4b: 65.0, i9s: 510.3, i9b: 127.9, hi: true }
-];
+const BADGE = {
+  base: ["Baseline", "b-base", "f-base"],
+  k: ["Koblitz", "b-k", "f-k"],
+  ed: ["Edwards", "b-ed", "f-ed"],
+  nist: ["NIST", "b-nist", "f-nist"],
+  pq: ["PQ", "b-pq", "f-pq"]
+};
 
-const BASE_M4 = 16.4;
-const BASE_I9 = 29.7;
+const fmt = v => v == null ? "\u2014" : v >= 1000 ? (v / 1000).toFixed(1) + " ms" : v.toFixed(1) + " \u00b5s";
 
-function fmtUs(v) {
-  if (v >= 1000000) return (v / 1000000).toFixed(2) + " s";
-  if (v >= 1000) return (v / 1000).toFixed(1) + " ms";
-  return v.toFixed(1) + " \u00b5s";
+let filter = "canonical", sortK = null, sortAsc = true;
+
+function val(r, k) {
+  if (k === "id") return r.id;
+  if (k === "pk") return r.pk;
+  if (k === "sig") return r.sig;
+  if (k === "total") return r.pk + r.sig;
+  if (k === "sign") return r.sign;
+  if (k === "verify" || k === "ratio") return r.ver;
+  if (k === "batch") return r.batch ?? 1e9;
+  return 0;
 }
 
-function catBadge(cat) {
-  const map = {
-    base: ["Baseline", "b-base"],
-    koblitz: ["Koblitz j=0", "b-koblitz"],
-    edwards: ["Edwards", "b-edwards"],
-    nist: ["NIST Prime", "b-nist"],
-    pq: ["Hash PQ", "b-pq"]
-  };
-  const [label, cls] = map[cat];
-  return `<span class="badge ${cls}">${label}</span>`;
-}
-
-// Render sizes table (unique canonical schemes)
-const sizeRows = ROWS.filter(r => r.canonical);
-const sizesBody = document.getElementById("sizes-body");
-sizesBody.innerHTML = sizeRows.map(r => {
-  const total = r.pk + r.sig;
-  const mult = (total / 96).toFixed(2) + "\u00d7";
-  // Log scale for bar so both 96 B and 3,712 B are legible side-by-side
-  const pct = Math.min(100, Math.max(6, (Math.log2(total / 64) / Math.log2(3712 / 64)) * 100));
-  const barCls = r.cat === "pq" ? "bar-pq" : r.cat === "edwards" ? "bar-ed" : r.cat === "koblitz" ? "bar-k" : "bar-ec";
-  return `<tr>
-    <td class="name-cell">${r.id}</td>
-    <td>${catBadge(r.cat)}</td>
-    <td class="num">${r.sec}</td>
-    <td class="num">${r.pk} B</td>
-    <td class="num">${r.sig.toLocaleString()} B</td>
-    <td class="num"><strong>${total.toLocaleString()} B</strong></td>
-    <td class="num ratio">${mult}</td>
-    <td class="bar-cell"><div class="bar-track"><div class="bar-fill ${barCls}" style="width:${pct.toFixed(1)}%"></div></div></td>
-  </tr>`;
-}).join("");
-
-// Render benchmark table with filter + sort
-let currentFilter = "all";
-let sortKey = null;
-let sortAsc = true;
-
-function getSortVal(r, key) {
-  switch (key) {
-    case "name": return r.id;
-    case "totalBytes": return r.pk + r.sig;
-    case "m4Keygen": return r.m4[0];
-    case "m4Sign": return r.m4[1];
-    case "m4Verify": return r.m4[2];
-    case "m4Ratio": return r.m4[2] / BASE_M4;
-    case "i9Keygen": return r.i9[0];
-    case "i9Sign": return r.i9[1];
-    case "i9Verify": return r.i9[2];
-    case "i9Ratio": return r.i9[2] / BASE_I9;
-    default: return 0;
-  }
-}
-
-function renderBench() {
-  let list = ROWS.filter(r => {
-    if (currentFilter === "canonical") return r.canonical;
-    if (currentFilter === "koblitz") return r.koblitz;
-    if (currentFilter === "ec") return r.ec;
-    if (currentFilter === "pq") return r.cat === "pq";
-    return true;
-  });
-  if (sortKey) {
+function render() {
+  let list = ROWS.filter(r =>
+    filter === "all" ? true :
+    filter === "canonical" ? r.canon :
+    filter === "k" ? r.t === "k" :
+    filter === "ec" ? r.t !== "pq" :
+    r.t === "pq"
+  );
+  if (sortK) {
     list = [...list].sort((a, b) => {
-      const va = getSortVal(a, sortKey);
-      const vb = getSortVal(b, sortKey);
-      const cmp = typeof va === "string" ? va.localeCompare(vb) : va - vb;
-      return sortAsc ? cmp : -cmp;
+      const va = val(a, sortK), vb = val(b, sortK);
+      const c = typeof va === "string" ? va.localeCompare(vb) : va - vb;
+      return sortAsc ? c : -c;
     });
   }
-  document.getElementById("bench-body").innerHTML = list.map(r => {
-    const m4r = (r.m4[2] / BASE_M4).toFixed(2) + "\u00d7";
-    const i9r = (r.i9[2] / BASE_I9).toFixed(2) + "\u00d7";
+  document.getElementById("main-body").innerHTML = list.map(r => {
+    const [lbl, bcls, fcls] = BADGE[r.t];
+    const total = r.pk + r.sig;
+    const pct = Math.min(100, Math.max(8, (Math.log2(total / 64) / Math.log2(3712 / 64)) * 100));
+    const ratio = (r.ver / 16.4).toFixed(2) + "\u00d7";
+    const bCell = r.batch != null ? `<span class="hi">${fmt(r.batch)}</span>` : `<span class="muted">\u2014</span>`;
     return `<tr>
-      <td class="name-cell">${r.id}<span class="sub-meta">${r.impl}</span></td>
-      <td class="num">${r.pk} / ${r.sig.toLocaleString()} B</td>
-      <td class="num m4-col">${fmtUs(r.m4[0])}</td>
-      <td class="num">${fmtUs(r.m4[1])}</td>
-      <td class="num"><strong>${fmtUs(r.m4[2])}</strong></td>
-      <td class="num ratio">${m4r}</td>
-      <td class="num i9-col">${fmtUs(r.i9[0])}</td>
-      <td class="num">${fmtUs(r.i9[1])}</td>
-      <td class="num"><strong>${fmtUs(r.i9[2])}</strong></td>
-      <td class="num ratio">${i9r}</td>
+      <td class="name">${r.id}<span class="impl">${r.impl}</span></td>
+      <td><span class="badge ${bcls}">${lbl}</span></td>
+      <td class="num">${r.pk} B</td>
+      <td class="num">${r.sig.toLocaleString()} B</td>
+      <td class="num"><span class="bar-track"><span class="bar-fill ${fcls}" style="width:${pct.toFixed(0)}%"></span></span></td>
+      <td class="num">${fmt(r.sign)}</td>
+      <td class="num"><strong>${fmt(r.ver)}</strong></td>
+      <td class="num muted">${ratio}</td>
+      <td class="num">${bCell}</td>
     </tr>`;
   }).join("");
 }
 
-document.getElementById("filter-bar").addEventListener("click", e => {
-  const btn = e.target.closest(".btn");
-  if (!btn) return;
-  document.querySelectorAll("#filter-bar .btn").forEach(b => b.classList.remove("active"));
-  btn.classList.add("active");
-  currentFilter = btn.dataset.filter;
-  renderBench();
+document.getElementById("filters").addEventListener("click", e => {
+  const b = e.target.closest(".btn");
+  if (!b) return;
+  document.querySelectorAll("#filters .btn").forEach(x => x.classList.remove("active"));
+  b.classList.add("active");
+  filter = b.dataset.f;
+  render();
 });
 
-document.querySelectorAll("#bench-table th.sortable").forEach(th => {
+document.querySelectorAll("#main-table th.sortable").forEach(th => {
   th.addEventListener("click", () => {
-    const k = th.dataset.key;
-    if (sortKey === k) sortAsc = !sortAsc;
-    else { sortKey = k; sortAsc = true; }
-    renderBench();
+    const k = th.dataset.k;
+    sortAsc = sortK === k ? !sortAsc : true;
+    sortK = k;
+    render();
   });
 });
 
-renderBench();
-
-// Render batch table
-document.getElementById("batch-body").innerHTML = BATCH.map(b => {
-  const m4x = (b.m4b / b.m4s).toFixed(2) + "\u00d7";
-  const i9x = (b.i9b / b.i9s).toFixed(2) + "\u00d7";
-  const cls = b.hi ? "fast" : "";
-  return `<tr>
-    <td class="name-cell">${b.id}</td>
-    <td class="num m4-col">${b.m4s.toFixed(1)} &micro;s</td>
-    <td class="num ${cls}">${b.m4b.toFixed(1)} &micro;s</td>
-    <td class="num ratio ${cls}">${m4x}</td>
-    <td class="num i9-col">${b.i9s.toFixed(1)} &micro;s</td>
-    <td class="num ${cls}">${b.i9b.toFixed(1)} &micro;s</td>
-    <td class="num ratio ${cls}">${i9x}</td>
-  </tr>`;
-}).join("");
+render();
 </script>
 </body>
 </html>
