@@ -19,7 +19,20 @@ const ROUNDS: usize = 31;
 const TARGET: Duration = Duration::from_millis(20);
 
 fn median_us(mut f: Box<dyn FnMut()>) -> f64 {
-    for _ in 0..20 {
+    // Run one probe call first so millisecond-scale PQ ops (e.g., SHRINCS keygen / stateless sign)
+    // don't spend tens of seconds in warmup or dozens of single-call rounds.
+    let probe_start = Instant::now();
+    f();
+    let probe = probe_start.elapsed();
+
+    let (warmups, rounds) = if probe >= Duration::from_millis(5) {
+        (1, 7)
+    } else if probe >= Duration::from_millis(1) {
+        (3, 15)
+    } else {
+        (19, ROUNDS)
+    };
+    for _ in 0..warmups {
         f();
     }
     let start = Instant::now();
@@ -30,7 +43,7 @@ fn median_us(mut f: Box<dyn FnMut()>) -> f64 {
     }
     let per = start.elapsed().as_secs_f64() / f64::from(calib);
     let batch = ((TARGET.as_secs_f64() / per) as u32).max(1);
-    let mut samples: Vec<f64> = (0..ROUNDS)
+    let mut samples: Vec<f64> = (0..rounds)
         .map(|_| {
             let t = Instant::now();
             for _ in 0..batch {
@@ -40,7 +53,7 @@ fn median_us(mut f: Box<dyn FnMut()>) -> f64 {
         })
         .collect();
     samples.sort_by(f64::total_cmp);
-    samples[ROUNDS / 2]
+    samples[rounds / 2]
 }
 
 /// The best of three [`median_us`] runs, each on freshly prepared inputs.

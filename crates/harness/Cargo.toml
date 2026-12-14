@@ -8,19 +8,21 @@ description = "Comparison harness and benchmarks for large Bitcoin elliptic curv
 publish = false
 
 [features]
-default = ["baselines", "bk", "calle-c", "decaf", "finney", "p521-schnorr"]
+default = ["baselines", "bk", "calle-c", "decaf", "finney", "p521-schnorr", "shrincs"]
 baselines = ["dep:secp256k1", "dep:k256", "dep:p521", "dep:ed448-goldilocks"]
 bk = ["dep:bkcurves-sys"]
 calle-c = ["dep:calle-sys"]
 decaf = ["dep:bitcoin-decaf"]
 finney = ["finneycurves/finney"]
 p521-schnorr = ["dep:p521-schnorr-sys"]
+shrincs = ["dep:shrincs-sys"]
 
 [dependencies]
 finneycurves = { path = "../finneycurves" }
 bkcurves-sys = { path = "../bkcurves-sys", optional = true }
 calle-sys = { path = "../calle-sys", optional = true }
 p521-schnorr-sys = { path = "../p521-schnorr-sys", optional = true }
+shrincs-sys = { path = "../shrincs-sys", optional = true }
 bitcoin-decaf = { git = "https://github.com/erskingardner/bitcoin-decaf-rs", rev = "a70676330fb80649299ec5ae2cfb462fe84fe881", default-features = false, features = ["alloc"], optional = true }
 ed448-goldilocks = { version = "=0.14.0-pre.15", default-features = false, features = ["signing"], optional = true }
 k256 = { version = "0.14.0", default-features = false, features = ["schnorr"], optional = true }

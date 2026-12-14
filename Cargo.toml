@@ -6,6 +6,7 @@ members = [
     "crates/calle-sys",
     "crates/finneycurves",
     "crates/p521-schnorr-sys",
+    "crates/shrincs-sys",
 ]
 default-members = ["crates/harness"]
 exclude = ["ctgrind", "fuzz"]

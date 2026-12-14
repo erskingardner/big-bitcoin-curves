@@ -17,6 +17,8 @@
 //! | `ed448` | Ed448-Goldilocks | Ed448 (RFC 8032) | RustCrypto `ed448-goldilocks` (Rust) |
 //! | `p521-schnorr` | NIST P-521 | BIP-340-style Schnorr (SHAKE256) | `erskingardner/p521-schnorr` (C) |
 //! | `p521` | NIST P-521 | ECDSA (RFC 6979, SHA-512) | RustCrypto `p521` (Rust) |
+//! | `shrincs (stateful, q=0)` | SHRINCS_B32 | Stateful hash-based (PQ) | `BlockstreamResearch/shrincs-cpp` (C++) |
+//! | `shrincs (stateless)` | SHRINCS_B32 | Stateless hash-based (PQ) | `BlockstreamResearch/shrincs-cpp` (C++) |
 
 use sha2::{Digest, Sha512};
 
@@ -1141,6 +1143,145 @@ mod p521_schnorr_c {
 #[cfg(feature = "p521-schnorr")]
 pub use p521_schnorr_c::P521Schnorr;
 
+#[cfg(feature = "shrincs")]
+mod shrincs_cpp {
+    use super::Scheme;
+
+    pub struct ShrincsKeypair(*mut shrincs_sys::shrincs_keypair);
+
+    impl Drop for ShrincsKeypair {
+        fn drop(&mut self) {
+            unsafe { shrincs_sys::shrincs_keypair_destroy(self.0) };
+        }
+    }
+
+    /// Stateful SHRINCS (`SHRINCS_B32`, first spend `q = 0`) via `BlockstreamResearch/shrincs-cpp`.
+    pub struct ShrincsStateful;
+
+    impl Scheme for ShrincsStateful {
+        const ID: &'static str = "shrincs (stateful, q=0)";
+        const SCHEME: &'static str = "SHRINCS_B32 stateful (first spend q=0, hash-based PQ)";
+        const IMPLEMENTATION: &'static str = "`BlockstreamResearch/shrincs-cpp` (C++)";
+        const SECRET_KEY_LEN: usize = shrincs_sys::SHRINCS_SEED_LEN;
+        const PUBLIC_KEY_LEN: usize = shrincs_sys::SHRINCS_PK_LEN;
+        const SIGNATURE_LEN: usize = shrincs_sys::SHRINCS_SF_Q0_SIG_LEN;
+        type SigningKey = ShrincsKeypair;
+
+        fn keygen(secret: &[u8]) -> Self::SigningKey {
+            assert_eq!(secret.len(), shrincs_sys::SHRINCS_SEED_LEN);
+            let kp = unsafe { shrincs_sys::shrincs_keypair_from_seed(secret.as_ptr()) };
+            assert!(!kp.is_null(), "shrincs_keypair_from_seed failed");
+            ShrincsKeypair(kp)
+        }
+
+        fn public_key(sk: &Self::SigningKey) -> Vec<u8> {
+            let mut pk = [0u8; shrincs_sys::SHRINCS_PK_LEN];
+            unsafe { shrincs_sys::shrincs_keypair_pubkey(sk.0, pk.as_mut_ptr()) };
+            pk.to_vec()
+        }
+
+        fn sign(sk: &Self::SigningKey, msg: &[u8]) -> Vec<u8> {
+            let mut sig = vec![0u8; shrincs_sys::SHRINCS_SF_Q0_SIG_LEN];
+            let mut len = 0usize;
+            let ok = unsafe {
+                shrincs_sys::shrincs_sign_stateful_q0(
+                    sk.0,
+                    msg.as_ptr(),
+                    msg.len(),
+                    sig.as_mut_ptr(),
+                    sig.len(),
+                    &mut len,
+                )
+            };
+            assert_eq!(ok, 1, "shrincs_sign_stateful_q0 failed");
+            sig.truncate(len);
+            sig
+        }
+
+        fn verify(pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+            if pk.len() != shrincs_sys::SHRINCS_PK_LEN {
+                return false;
+            }
+            unsafe {
+                shrincs_sys::shrincs_verify_stateful_c(
+                    pk.as_ptr(),
+                    msg.as_ptr(),
+                    msg.len(),
+                    sig.as_ptr(),
+                    sig.len(),
+                ) == 1
+            }
+        }
+
+        fn parse_public_key(pk: &[u8]) -> bool {
+            // A SHRINCS public key is `pk_seed || pk_root` (32 opaque bytes); no curve decoding.
+            pk.len() == shrincs_sys::SHRINCS_PK_LEN
+        }
+    }
+
+    /// Stateless SHRINCS (`SHRINCS_B32` fallback) via `BlockstreamResearch/shrincs-cpp`.
+    pub struct ShrincsStateless;
+
+    impl Scheme for ShrincsStateless {
+        const ID: &'static str = "shrincs (stateless)";
+        const SCHEME: &'static str = "SHRINCS_B32 stateless fallback (hash-based PQ)";
+        const IMPLEMENTATION: &'static str = "`BlockstreamResearch/shrincs-cpp` (C++)";
+        const SECRET_KEY_LEN: usize = shrincs_sys::SHRINCS_SEED_LEN;
+        const PUBLIC_KEY_LEN: usize = shrincs_sys::SHRINCS_PK_LEN;
+        const SIGNATURE_LEN: usize = shrincs_sys::SHRINCS_SL_SIG_LEN;
+        type SigningKey = ShrincsKeypair;
+
+        fn keygen(secret: &[u8]) -> Self::SigningKey {
+            ShrincsStateful::keygen(secret)
+        }
+
+        fn public_key(sk: &Self::SigningKey) -> Vec<u8> {
+            ShrincsStateful::public_key(sk)
+        }
+
+        fn sign(sk: &Self::SigningKey, msg: &[u8]) -> Vec<u8> {
+            let mut sig = vec![0u8; shrincs_sys::SHRINCS_SL_SIG_LEN];
+            let mut len = 0usize;
+            let ok = unsafe {
+                shrincs_sys::shrincs_sign_stateless_c(
+                    sk.0,
+                    msg.as_ptr(),
+                    msg.len(),
+                    sig.as_mut_ptr(),
+                    sig.len(),
+                    &mut len,
+                )
+            };
+            assert_eq!(ok, 1, "shrincs_sign_stateless_c failed");
+            sig.truncate(len);
+            sig
+        }
+
+        fn verify(pk: &[u8], msg: &[u8], sig: &[u8]) -> bool {
+            if pk.len() != shrincs_sys::SHRINCS_PK_LEN || sig.len() != shrincs_sys::SHRINCS_SL_SIG_LEN
+            {
+                return false;
+            }
+            unsafe {
+                shrincs_sys::shrincs_verify_stateless_c(
+                    pk.as_ptr(),
+                    msg.as_ptr(),
+                    msg.len(),
+                    sig.as_ptr(),
+                    sig.len(),
+                ) == 1
+            }
+        }
+
+        fn parse_public_key(pk: &[u8]) -> bool {
+            pk.len() == shrincs_sys::SHRINCS_PK_LEN
+        }
+    }
+}
+
+#[cfg(feature = "shrincs")]
+pub use shrincs_cpp::{ShrincsStateful, ShrincsStateless};
+
 /// The measured operations.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Op {
@@ -1297,15 +1438,17 @@ where
                 return Err("public key does not parse".into());
             }
         }
-        let mut inputs = Self::batch_inputs(9);
-        match Self::run_batch(&inputs) {
-            None => {}
-            Some(false) => return Err("valid batch rejected".into()),
-            Some(true) => {
-                let last = inputs[6].2.len() - 1;
-                inputs[6].2[last] ^= 1;
-                if Self::run_batch(&inputs) != Some(false) {
-                    return Err("batch with a tampered signature accepted".into());
+        if S::verify_batch(&[]).is_some() {
+            let mut inputs = Self::batch_inputs(9);
+            match Self::run_batch(&inputs) {
+                None => {}
+                Some(false) => return Err("valid batch rejected".into()),
+                Some(true) => {
+                    let last = inputs[6].2.len() - 1;
+                    inputs[6].2[last] ^= 1;
+                    if Self::run_batch(&inputs) != Some(false) {
+                        return Err("batch with a tampered signature accepted".into());
+                    }
                 }
             }
         }
@@ -1347,6 +1490,11 @@ pub fn all() -> Vec<Box<dyn DynScheme>> {
     out.push(wrap::<P521Schnorr>());
     #[cfg(feature = "baselines")]
     out.push(wrap::<P521>());
+    #[cfg(feature = "shrincs")]
+    {
+        out.push(wrap::<ShrincsStateful>());
+        out.push(wrap::<ShrincsStateless>());
+    }
     out
 }
 
