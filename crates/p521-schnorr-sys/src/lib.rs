@@ -8,7 +8,7 @@ pub const P521_SCALAR_SIZE: usize = 66;
 pub const P521_XONLY_PUBKEY_SIZE: usize = 66;
 pub const P521_PUBKEY_SIZE: usize = 67;
 pub const P521_SIG_SIZE: usize = 132;
-pub const P521_AUX_RAND_SIZE: usize = 64;
+pub const P521_AUX_RAND_SIZE: usize = 32;
 
 pub const P521_OK: c_int = 0;
 
@@ -25,19 +25,19 @@ pub struct p521_keypair_t {
 }
 
 unsafe extern "C" {
-    #[link_name = "p521_ctx_create_abi2"]
+    #[link_name = "p521_ctx_create_abi3"]
     pub fn p521_ctx_create() -> *mut p521_ctx_t;
-    #[link_name = "p521_ctx_destroy_abi2"]
+    #[link_name = "p521_ctx_destroy_abi3"]
     pub fn p521_ctx_destroy(ctx: *mut p521_ctx_t);
 
-    #[link_name = "p521_keypair_create_abi2"]
+    #[link_name = "p521_keypair_create_abi3"]
     pub fn p521_keypair_create(
         ctx: *mut p521_ctx_t,
         keypair: *mut p521_keypair_t,
         seckey: *const u8,
     ) -> c_int;
 
-    #[link_name = "p521_keypair_xonly_pub_abi2"]
+    #[link_name = "p521_keypair_xonly_pub_abi3"]
     pub fn p521_keypair_xonly_pub(
         ctx: *mut p521_ctx_t,
         xonly_pk: *mut u8,
@@ -45,10 +45,10 @@ unsafe extern "C" {
         keypair: *const p521_keypair_t,
     ) -> c_int;
 
-    #[link_name = "p521_xonly_pubkey_verify_abi2"]
+    #[link_name = "p521_xonly_pubkey_verify_abi3"]
     pub fn p521_xonly_pubkey_verify(ctx: *mut p521_ctx_t, xonly_pk: *const u8) -> c_int;
 
-    #[link_name = "p521_schnorr_sign_keypair_abi2"]
+    #[link_name = "p521_schnorr_sign_keypair_abi3"]
     pub fn p521_schnorr_sign_keypair(
         ctx: *mut p521_ctx_t,
         sig: *mut u8,
@@ -58,7 +58,7 @@ unsafe extern "C" {
         aux_rand: *const u8,
     ) -> c_int;
 
-    #[link_name = "p521_schnorr_verify_abi2"]
+    #[link_name = "p521_schnorr_verify_abi3"]
     pub fn p521_schnorr_verify(
         ctx: *mut p521_ctx_t,
         sig: *const u8,
@@ -67,7 +67,7 @@ unsafe extern "C" {
         xonly_pk: *const u8,
     ) -> c_int;
 
-    #[link_name = "p521_schnorr_batch_verify_abi2"]
+    #[link_name = "p521_schnorr_batch_verify_abi3"]
     pub fn p521_schnorr_batch_verify(
         ctx: *mut p521_ctx_t,
         count: usize,

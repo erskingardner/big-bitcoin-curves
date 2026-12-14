@@ -26,9 +26,4 @@ fn main() {
 
     println!("cargo:rustc-link-search=native={}/build", dst.display());
     println!("cargo:rustc-link-lib=static=p521_schnorr");
-
-    // Link OpenSSL libcrypto (used by p521-schnorr's backend).
-    if pkg_config::Config::new().probe("libcrypto").is_err() {
-        println!("cargo:rustc-link-lib=dylib=crypto");
-    }
 }

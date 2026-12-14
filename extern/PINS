@@ -12,7 +12,7 @@ LIBSECP512K1_URL=https://github.com/callebtc/libsecp512k1.git
 LIBSECP512K1_REV=640118faa3d8931f16cd09d5de92882bbd5c8466
 
 P521_SCHNORR_URL=https://github.com/erskingardner/p521-schnorr.git
-P521_SCHNORR_REV=b79c0e8cb832a213b143a7ac3a70eebb512917c5
+P521_SCHNORR_REV=41a307767c94fb09faf165a06bd38a51c08e4ef4
 
 SHRINCS_CPP_URL=https://github.com/BlockstreamResearch/shrincs-cpp.git
 SHRINCS_CPP_REV=7643d9530c568f8671b21b9502e51bd9722b2e8d

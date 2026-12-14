@@ -28,7 +28,7 @@ All of the elliptic-curve candidates fall to Shor's algorithm and are proposed a
 | Security | ~128-bit | ~191-bit | ~191-bit | ~190.5-bit | ~223-bit | ~255-bit | ~255-bit | ~254.5-bit | ~260-bit | 128-bit PQ | 128-bit PQ |
 | Public key | 32 B | 48 B | 48 B | 48 B | 56 B | 64 B | 64 B | 64 B | 66 B | 32 B | 32 B |
 | Signature | 64 B | 96 B | 96 B | 96 B | 112 B | 128 B | 128 B | 128 B | 132 B | 324 B (+16 B/q) | 3,680 B |
-| Hash | SHA-256 | SHA-384 | SHA-384 | Paired SHA-256 | SHAKE256 | SHA-512 | SHA-512 | Paired SHA-256 | SHAKE256 | SHA-256 | SHA-256 |
+| Hash | SHA-256 | SHA-384 | SHA-384 | Paired SHA-256 | SHAKE256 | SHA-512 | SHA-512 | Paired SHA-256 | SHA-512 | SHA-256 | SHA-256 |
 
 ---
 
@@ -54,8 +54,8 @@ Measured with `cargo run --release --bin report` on both machines:
 | secp512k1 (Rust) | `finneycurves` (Rust) | 64 / 128 B | 69.6 µs | 133.8 µs | 8.17× | 131.6 µs | 223.2 µs | 7.51× |
 | **finney512** | `finneycurves` (Rust) | 64 / 128 B | 69.1 µs | 135.9 µs | 8.30× | 131.8 µs | 225.2 µs | 7.57× |
 | **bk511** | `libbkcurves` (C) | 64 / 128 B | 37.7 µs | 57.1 µs | 3.49× | 64.4 µs | 115.2 µs | 3.87× |
-| **p521-schnorr** | `p521-schnorr` (C) | 66 / 132 B | 32.6 µs | 87.3 µs | 5.30× | 130.6 µs¹ | 510.3 µs¹ | 17.16×¹ |
-| p521 (ECDSA) | `aws-lc-rs` (C + asm) | 67* / 132 B | 86.3 µs | 171.9 µs | 10.44× | 556.1 µs¹ | 581.0 µs¹ | 19.54×¹ |
+| **p521-schnorr** | `p521-schnorr` (C) | 66 / 132 B | 31.3 µs | 86.1 µs | 5.29× | 130.6 µs¹ | 510.3 µs¹ | 17.16×¹ |
+| p521 (ECDSA) | `aws-lc-rs` (C + asm) | 67* / 132 B | 85.3 µs | 168.7 µs | 10.37× | 556.1 µs¹ | 581.0 µs¹ | 19.54×¹ |
 | **shrincs (stateful, q=0)** | `shrincs-cpp` (C++) | 32 / 324 B | 32.2 ms | 76.1 µs | 4.65× | 124.0 ms | 291.6 µs | 9.81× |
 | **shrincs (stateless)** | `shrincs-cpp` (C++) | 32 / 3,680 B | 315.4 ms | 319.4 µs | 19.51× | 1,142.7 ms | 1,222.8 µs | 41.12× |
 
@@ -68,7 +68,7 @@ Measured with `cargo run --release --bin report` on both machines:
 | **decaf448** | 79.7 µs | **43.3 µs** | **0.54×** | 183.0 µs | **101.4 µs** | **0.55×** |
 | secp512k1 (Rust) | 133.8 µs | 115.0 µs | 0.86× | 223.2 µs | 198.3 µs | 0.89× |
 | finney512 | 135.9 µs | 114.9 µs | 0.85× | 225.2 µs | 198.4 µs | 0.88× |
-| **p521-schnorr** | 87.3 µs | **42.2 µs** | **0.48×** | 510.3 µs¹ | **127.9 µs¹** | **0.25×** |
+| **p521-schnorr** | 86.1 µs | **41.6 µs** | **0.48×** | 510.3 µs¹ | **127.9 µs¹** | **0.25×** |
 
 ---
 
@@ -102,14 +102,14 @@ C/C++ upstreams are pinned in [`extern/PINS`](extern/PINS) and fetched into giti
 | `callebtc/libsecp512k1` | `640118faa3d8` |
 | `rbitcoin-org/libbkcurves` | `f32d7f9060f5` |
 | `erskingardner/bitcoin-decaf-rs` | `a70676330fb8` |
-| `erskingardner/p521-schnorr` | `b79c0e8cb832` |
+| `erskingardner/p521-schnorr` | `41a307767c94` |
 | `BlockstreamResearch/shrincs-cpp` | `7643d9530c56` |
 
 ---
 
 ## Running the harness
 
-Prerequisites: Rust toolchain (see [`rust-toolchain.toml`](rust-toolchain.toml)), C/C++ compiler, `cmake`, and OpenSSL `libcrypto` (for `p521-schnorr` and `shrincs-cpp`).
+Prerequisites: Rust toolchain (see [`rust-toolchain.toml`](rust-toolchain.toml)), C/C++ compiler, `cmake`, and OpenSSL `libcrypto` (for `shrincs-cpp`).
 
 ```sh
 # 1. Fetch pinned C/C++ upstream repositories into extern/

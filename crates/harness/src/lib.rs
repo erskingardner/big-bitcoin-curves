@@ -15,7 +15,7 @@
 //! | `bk383`, `bk511` | Brandon Black's curves | `bip-bk-schnorr` | `rbitcoin-org/libbkcurves` (C) |
 //! | `decaf448` | Decaf448 (RFC 9496) | Schnorr (SHAKE256) | `erskingardner/bitcoin-decaf-rs` (Rust) |
 //! | `ed448` | Ed448-Goldilocks | Ed448 (RFC 8032) | RustCrypto `ed448-goldilocks` (Rust) |
-//! | `p521-schnorr` | NIST P-521 | BIP-340-style Schnorr (SHAKE256) | `erskingardner/p521-schnorr` (C) |
+//! | `p521-schnorr` | NIST P-521 | BIP-340-style Schnorr (SHA-512) | `erskingardner/p521-schnorr` (C) |
 //! | `p521` | NIST P-521 | ECDSA (RFC 6979, SHA-512) | RustCrypto `p521` (Rust) |
 //! | `shrincs (stateful, q=0)` | SHRINCS_B32 | Stateful hash-based (PQ) | `BlockstreamResearch/shrincs-cpp` (C++) |
 //! | `shrincs (stateless)` | SHRINCS_B32 | Stateless hash-based (PQ) | `BlockstreamResearch/shrincs-cpp` (C++) |
@@ -1045,7 +1045,7 @@ mod p521_schnorr_c {
 
     impl Scheme for P521Schnorr {
         const ID: &'static str = "p521-schnorr";
-        const SCHEME: &'static str = "BIP-340-style Schnorr over P-521 (SHAKE256, x-only)";
+        const SCHEME: &'static str = "BIP-340-style Schnorr over P-521 (SHA-512, x-only)";
         const IMPLEMENTATION: &'static str = "`erskingardner/p521-schnorr` (C)";
         const SECRET_KEY_LEN: usize = p521_schnorr_sys::P521_SCALAR_SIZE;
         const PUBLIC_KEY_LEN: usize = p521_schnorr_sys::P521_XONLY_PUBKEY_SIZE;
