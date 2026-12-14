@@ -240,11 +240,8 @@
       <div class="meta-note">Apple M4 Max &middot; best of 3 medians &middot; click headers to sort</div>
     </div>
     <div class="controls" id="filters">
-      <button class="btn active" data-f="canonical">Canonical (11)</button>
+      <button class="btn active" data-f="default">Default (8)</button>
       <button class="btn" data-f="all">All (16)</button>
-      <button class="btn" data-f="k">Koblitz</button>
-      <button class="btn" data-f="ec">EC Only</button>
-      <button class="btn" data-f="pq">PQ Only</button>
     </div>
   </div>
 
@@ -354,22 +351,22 @@
 
 <script>
 const ROWS = [
-  { id: "secp256k1", impl: "libsecp256k1 (C)", t: "base", canon: true, pk: 32, sig: 64, sign: 8.6, ver: 16.4, batch: null },
-  { id: "secp256k1 (k256)", impl: "RustCrypto k256", t: "base", canon: false, pk: 32, sig: 64, sign: 25.5, ver: 28.2, batch: null },
-  { id: "secp384k1 (C)", impl: "callebtc (C)", t: "k", canon: true, pk: 48, sig: 96, sign: 18.1, ver: 40.4, batch: null },
-  { id: "secp384k1 (Rust)", impl: "finneycurves (Rust)", t: "k", canon: false, pk: 48, sig: 96, sign: 39.6, ver: 78.1, batch: 66.4 },
-  { id: "finney384", impl: "finneycurves (Rust)", t: "k", canon: true, pk: 48, sig: 96, sign: 39.4, ver: 78.2, batch: 67.4 },
-  { id: "bk383", impl: "libbkcurves (C)", t: "k", canon: true, pk: 48, sig: 96, sign: 21.2, ver: 33.6, batch: null },
-  { id: "decaf448", impl: "bitcoin-decaf (Rust)", t: "ed", canon: true, pk: 56, sig: 112, sign: 51.2, ver: 79.7, batch: 43.3 },
-  { id: "ed448", impl: "ed448-goldilocks", t: "ed", canon: false, pk: 57, sig: 114, sign: 276.6, ver: 709.6, batch: null },
-  { id: "secp512k1 (C)", impl: "callebtc (C)", t: "k", canon: true, pk: 64, sig: 128, sign: 32.0, ver: 72.2, batch: null },
-  { id: "secp512k1 (Rust)", impl: "finneycurves (Rust)", t: "k", canon: false, pk: 64, sig: 128, sign: 69.6, ver: 133.8, batch: 115.0 },
-  { id: "finney512", impl: "finneycurves (Rust)", t: "k", canon: true, pk: 64, sig: 128, sign: 69.1, ver: 135.9, batch: 114.9 },
-  { id: "bk511", impl: "libbkcurves (C)", t: "k", canon: true, pk: 64, sig: 128, sign: 37.7, ver: 57.1, batch: null },
-  { id: "p521-schnorr", impl: "p521-schnorr (C)", t: "nist", canon: true, pk: 66, sig: 132, sign: 66.6, ver: 266.4, batch: 65.0 },
-  { id: "p521 (ECDSA)", impl: "RustCrypto p521", t: "nist", canon: false, pk: 67, sig: 132, sign: 262.2, ver: 270.6, batch: null },
-  { id: "shrincs (stateful q=0)", impl: "shrincs-cpp (C++)", t: "pq", canon: true, pk: 32, sig: 324, sign: 32193.4, ver: 76.1, batch: null },
-  { id: "shrincs (stateless)", impl: "shrincs-cpp (C++)", t: "pq", canon: true, pk: 32, sig: 3680, sign: 315413.5, ver: 319.4, batch: null }
+  { id: "secp256k1", impl: "libsecp256k1 (C)", t: "base", def: true, pk: 32, sig: 64, sign: 8.6, ver: 16.4, batch: null },
+  { id: "secp256k1 (k256)", impl: "RustCrypto k256", t: "base", def: false, pk: 32, sig: 64, sign: 25.5, ver: 28.2, batch: null },
+  { id: "secp384k1 (C)", impl: "callebtc (C)", t: "k", def: false, pk: 48, sig: 96, sign: 18.1, ver: 40.4, batch: null },
+  { id: "secp384k1 (Rust)", impl: "finneycurves (Rust)", t: "k", def: false, pk: 48, sig: 96, sign: 39.6, ver: 78.1, batch: 66.4 },
+  { id: "finney384", impl: "finneycurves (Rust)", t: "k", def: false, pk: 48, sig: 96, sign: 39.4, ver: 78.2, batch: 67.4 },
+  { id: "bk383", impl: "libbkcurves (C)", t: "k", def: true, pk: 48, sig: 96, sign: 21.2, ver: 33.6, batch: null },
+  { id: "decaf448", impl: "bitcoin-decaf (Rust)", t: "ed", def: true, pk: 56, sig: 112, sign: 51.2, ver: 79.7, batch: 43.3 },
+  { id: "ed448", impl: "ed448-goldilocks", t: "ed", def: false, pk: 57, sig: 114, sign: 276.6, ver: 709.6, batch: null },
+  { id: "secp512k1 (C)", impl: "callebtc (C)", t: "k", def: false, pk: 64, sig: 128, sign: 32.0, ver: 72.2, batch: null },
+  { id: "secp512k1 (Rust)", impl: "finneycurves (Rust)", t: "k", def: false, pk: 64, sig: 128, sign: 69.6, ver: 133.8, batch: 115.0 },
+  { id: "finney512", impl: "finneycurves (Rust)", t: "k", def: false, pk: 64, sig: 128, sign: 69.1, ver: 135.9, batch: 114.9 },
+  { id: "bk511", impl: "libbkcurves (C)", t: "k", def: true, pk: 64, sig: 128, sign: 37.7, ver: 57.1, batch: null },
+  { id: "p521-schnorr", impl: "p521-schnorr (C)", t: "nist", def: true, pk: 66, sig: 132, sign: 66.6, ver: 266.4, batch: 65.0 },
+  { id: "p521 (ECDSA)", impl: "RustCrypto p521", t: "nist", def: true, pk: 67, sig: 132, sign: 262.2, ver: 270.6, batch: null },
+  { id: "shrincs (stateful q=0)", impl: "shrincs-cpp (C++)", t: "pq", def: true, pk: 32, sig: 324, sign: 32193.4, ver: 76.1, batch: null },
+  { id: "shrincs (stateless)", impl: "shrincs-cpp (C++)", t: "pq", def: true, pk: 32, sig: 3680, sign: 315413.5, ver: 319.4, batch: null }
 ];
 
 const BADGE = {
@@ -382,7 +379,7 @@ const BADGE = {
 
 const fmt = v => v == null ? "\u2014" : v >= 1000 ? (v / 1000).toFixed(1) + " ms" : v.toFixed(1) + " \u00b5s";
 
-let filter = "canonical", sortK = null, sortAsc = true;
+let filter = "default", sortK = null, sortAsc = true;
 
 function val(r, k) {
   if (k === "id") return r.id;
@@ -396,13 +393,7 @@ function val(r, k) {
 }
 
 function render() {
-  let list = ROWS.filter(r =>
-    filter === "all" ? true :
-    filter === "canonical" ? r.canon :
-    filter === "k" ? r.t === "k" :
-    filter === "ec" ? r.t !== "pq" :
-    r.t === "pq"
-  );
+  let list = ROWS.filter(r => filter === "all" ? true : r.def);
   if (sortK) {
     list = [...list].sort((a, b) => {
       const va = val(a, sortK), vb = val(b, sortK);
