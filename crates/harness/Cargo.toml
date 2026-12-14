@@ -1,0 +1,40 @@
+[package]
+name = "curve-compare"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.100"
+license = "Apache-2.0 OR MIT"
+description = "Comparison harness and benchmarks for large Bitcoin elliptic curve candidates"
+publish = false
+
+[features]
+default = ["baselines", "bk", "calle-c", "decaf", "finney", "p521-schnorr"]
+baselines = ["dep:secp256k1", "dep:k256", "dep:p521", "dep:ed448-goldilocks"]
+bk = ["dep:bkcurves-sys"]
+calle-c = ["dep:calle-sys"]
+decaf = ["dep:bitcoin-decaf"]
+finney = ["finneycurves/finney"]
+p521-schnorr = ["dep:p521-schnorr-sys"]
+
+[dependencies]
+finneycurves = { path = "../finneycurves" }
+bkcurves-sys = { path = "../bkcurves-sys", optional = true }
+calle-sys = { path = "../calle-sys", optional = true }
+p521-schnorr-sys = { path = "../p521-schnorr-sys", optional = true }
+bitcoin-decaf = { git = "https://github.com/erskingardner/bitcoin-decaf-rs", rev = "a70676330fb80649299ec5ae2cfb462fe84fe881", default-features = false, features = ["alloc"], optional = true }
+ed448-goldilocks = { version = "=0.14.0-pre.15", default-features = false, features = ["signing"], optional = true }
+k256 = { version = "0.14.0", default-features = false, features = ["schnorr"], optional = true }
+p521 = { version = "0.14.1", default-features = false, features = ["ecdsa"], optional = true }
+secp256k1 = { version = "0.33.1", default-features = false, features = ["alloc"], optional = true }
+sha2 = { version = "0.11.0", default-features = false }
+
+[dev-dependencies]
+criterion = "0.7"
+
+[[bench]]
+name = "compare"
+harness = false
+
+[lints.rust.unexpected_cfgs]
+level = "warn"
+check-cfg = ['cfg(finneycurves_backend, values("bigint", "fiat", "solinas"))']

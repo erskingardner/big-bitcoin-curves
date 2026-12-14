@@ -1,0 +1,10 @@
+[package]
+name = "calle-sys"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "FFI bindings to callebtc/secp384k1 and callebtc/libsecp512k1"
+publish = false
+
+[build-dependencies]
+cmake = "0.1"

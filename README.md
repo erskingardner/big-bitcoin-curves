@@ -1,102 +1,149 @@
 # big-bitcoin-curves
 
-Bitcoin's discussion of a cryptography upgrade has produced several proposals for a larger elliptic curve. This repository compares them side by side:
+A side-by-side comparison repository and benchmark harness for the larger elliptic curve proposals in Bitcoin's cryptography-upgrade discussion.
 
-- their parameters;
-- each proposal's rationale, from its own sources;
-- their security margins;
-- key and signature sizes;
-- signing and verification speed under one harness.
+Instead of re-implementing every proposal from scratch, the harness pulls in the **canonical upstream implementations** (pinned to exact commits) and runs every candidate through one common interface ([`crates/harness/src/lib.rs`](crates/harness/src/lib.rs)): same message, same timing loop, same self-tests.
 
-It also contains an independent Rust implementation of six of them.
-
-**The full comparison is in [`docs/CURVE_COMPARISON.md`](docs/CURVE_COMPARISON.md).** This page summarizes it.
-
-| Curve(s) | Proposed by | In one line |
+| Candidate | Proposed by | Canonical implementation in harness |
 |---|---|---|
-| **secp384k1**, **secp512k1** | Calle ([C](https://github.com/callebtc/secp384k1), [C](https://github.com/callebtc/libsecp512k1)) | libsecp256k1 ported to a larger `j = 0` curve with as little change as possible. `(p, b, G)` are the first output of a deterministic search: smallest single-limb `c`, then smallest `b`, then a hashed `G`. |
-| **Finney-384**, **Finney-512** | roasbeef ([Go + Lean](https://github.com/roasbeef/finneycurves)) | Bitcoin's own equation `y² = x³ + 7` at a larger size: `b` is fixed at 7 and the smallest `c` that works is used. Each comes with a 2-cycle partner curve ("Hal") for proofs. |
-| **bk383**, **bk511** | Brandon Black ([bip-bk-curves](https://github.com/rbitcoin-org/bips/blob/rbtc/pq-outline/rbtc/bip-bk-curves.md)) | One bit narrower than 384 and 512, so a 48- or 64-byte encoding has a spare bit for the `y` parity. Schnorr hashes with SHA-256 only. Dispatched by key length in tapscript and AND-composed with SHRINCS. |
-| **Decaf448** / Ed448 | Hamburg; IRTF CFRG ([RFC 9496](https://www.rfc-editor.org/rfc/rfc9496.html), [RFC 8032](https://www.rfc-editor.org/rfc/rfc8032.html)) | The CFRG's ~224-bit curve, built on a golden-ratio prime, with the cofactor removed by Decaf. It is suggested on Delving Bitcoin, but no Bitcoin scheme has been specified. |
-| **P-521** | [Delving Bitcoin 3338](https://delvingbitcoin.org/t/design-for-a-bitcoin-cryptography-upgrade/3338) | The largest standardized prime curve, proposed next to SHRINCS to ease adoption. |
+| **secp384k1**, **secp512k1** | Calle (`callebtc`) | [`callebtc/secp384k1`](https://github.com/callebtc/secp384k1) (C), [`callebtc/libsecp512k1`](https://github.com/callebtc/libsecp512k1) (C) — plus local Rust (`crates/finneycurves`) |
+| **Finney-384**, **Finney-512** | roasbeef | Local Rust (`crates/finneycurves`), cross-checked bit-for-bit against [`roasbeef/finneycurves`](https://github.com/roasbeef/finneycurves) (Go) |
+| **bk383**, **bk511** | Brandon Black | [`rbitcoin-org/libbkcurves`](https://github.com/rbitcoin-org/libbkcurves) (C) |
+| **Decaf448** | Mike Hamburg / CFRG | [`erskingardner/bitcoin-decaf-rs`](https://github.com/erskingardner/bitcoin-decaf-rs) (Rust) |
+| **P-521 Schnorr** | NIST / Delving Bitcoin | [`erskingardner/p521-schnorr`](https://github.com/erskingardner/p521-schnorr) (C) |
+| **Baselines** | — | `libsecp256k1` (C, `secp256k1-sys`), RustCrypto `k256`, `ed448-goldilocks`, `p521` ECDSA |
 
-All of these curves fall to Shor's algorithm. Each proposal uses a larger curve as a classical hedge, mostly alongside a hash-based post-quantum signature.
+All of these curves fall to Shor's algorithm. Each proposal uses a larger curve as a classical security hedge, typically alongside a hash-based post-quantum signature.
 
-## At a glance
+---
 
-| | secp384k1 | Finney-384 | bk383 | Decaf448 | secp512k1 | Finney-512 | bk511 | P-521 |
+## Parameters at a glance
+
+| | secp384k1 | Finney-384 | bk383 | Decaf448 | secp512k1 | Finney-512 | bk511 | P-521 Schnorr |
 |---|---|---|---|---|---|---|---|---|
 | Curve | `y² = x³ + 10` | `y² = x³ + 7` | `y² = x³ + 14` | Edwards, `d = −39081` | `y² = x³ + 3` | `y² = x³ + 7` | `y² = x³ + 3` | `y² = x³ − 3x + b` |
 | Field prime | `2^384 − 25454517` | `2^384 − 225114369` | `2^383 − 1694677` | `2^448 − 2^224 − 1` | `2^512 − 115401765` | `2^512 − 314258493` | `2^511 − 66464101` | `2^521 − 1` |
 | Prime group order | 384 bits | 384 bits | 383 bits | 446 bits | 512 bits | 512 bits | 511 bits | 521 bits |
-| Rho security | 2^191.0 | 2^191.0 | 2^190.5 | 2^222.8 | 2^255.0 | 2^255.0 | 2^254.5 | 2^260.3 |
-| Twist | `3·prime` | `3·prime` | `3·prime` | `4·prime` | `3·prime` | `3·prime` | `3·prime` | `5·7·…·P461` |
+| Rho security | `2^191.0` | `2^191.0` | `2^190.5` | `2^222.8` | `2^255.0` | `2^255.0` | `2^254.5` | `2^260.3` |
 | GLV endomorphism | yes | yes | yes | no | yes | yes | yes | no |
-| Public key | 48 B (x-only) | 48 B (x-only) | 48 B (x + parity bit) | 56 B | 64 B (x-only) | 64 B (x-only) | 64 B (x + parity bit) | 67 B (SEC 1) |
-| Signature | 96 B | 96 B | 96 B | 112 B | 128 B | 128 B | 128 B | 132 B (ECDSA) |
-| Signature hash | SHA-384 | SHA-384 | SHA-256 (`expand_message_xmd`) | SHAKE256 | SHA-512 | SHA-512 | SHA-256 (`expand_message_xmd`) | SHA-512 |
+| Public key | 48 B (x-only) | 48 B (x-only) | 48 B (x + parity bit) | 56 B | 64 B (x-only) | 64 B (x-only) | 64 B (x + parity bit) | 66 B (x-only) |
+| Signature | 96 B | 96 B | 96 B | 112 B | 128 B | 128 B | 128 B | 132 B |
+| Signature hash | SHA-384 | SHA-384 | Paired SHA-256 | SHAKE256 | SHA-512 | SHA-512 | Paired SHA-256 | SHAKE256 |
 
-### Signing and verification
+---
 
-Timings on an Apple M4 Max. Every scheme runs through the same harness ([`compare/`](compare/)). The baseline is libsecp256k1 (BIP-340), which signs in 8.7 µs and verifies in 16.5 µs.
+## Benchmarks (Apple M4 Max)
 
-| | sign | verify | verify ÷ libsecp256k1 | batch of 64, per signature | verify on crypto-bigint arithmetic ÷ k256 |
-|---|--:|--:|--:|--:|--:|
-| secp384k1 | 42 µs | 78 µs | 4.8× | 67 µs | 6.8× |
-| Finney-384 | 42 µs | 78 µs | 4.8× | 67 µs | 6.8× |
-| bk383 ¹ | 42 µs | 75 µs | 4.5× | 66 µs | 6.7× |
-| Decaf448 ² | 43 µs | 101 µs | 6.1× | 65 µs | 12.3× |
-| secp512k1 | 72 µs | 135 µs | 8.2× | 116 µs | 13.1× |
-| Finney-512 | 73 µs | 137 µs | 8.3× | 115 µs | 13.3× |
-| bk511 ¹ | 72 µs | 134 µs | 8.1× | 115 µs | 13.0× |
-| P-521 ECDSA ³ | 276 µs | 287 µs | 17.5× | — | — |
+Measured with `cargo run --release --bin report` (best of three medians of 31 rounds; `finneycurves` on its default `solinas` field backend; full snapshot in [`results/apple-m4-max-canonical.md`](results/apple-m4-max-canonical.md)).
 
-1. bk uses the same kind of special-form field as the other curves: 7×55-bit and 9×57-bit limbs, with multiplication generated by fiat-crypto. Its carry, addition, subtraction and byte-conversion helpers are hand-written ([`src/bk_limbs.rs`](src/bk_limbs.rs)), because fiat-crypto has no matching limb layout for primes one bit short of the byte boundary. They are cross-checked against two independent field implementations but not formally verified. The bk authors' C library reports bk383 verification at 2.2–2.8× libsecp256k1, close to Calle's 2.6× for secp384k1.
-2. BIP-340-style Schnorr over Decaf448, this repository's own strawman ([`docs/DECAF448_SCHNORR.md`](docs/DECAF448_SCHNORR.md)), on fiat-crypto's p448 field with the same precomputation sizes as the curves above. The crypto-bigint column runs the same algorithms on RustCrypto `ed448-goldilocks`, whose point code is less optimized, so that column overstates the gap. Ed448 as shipped in that crate verifies in 714 µs. [`docs/DECAF448_SCOPING.md`](docs/DECAF448_SCOPING.md) scopes what a production library would take.
-3. RustCrypto `p521`, as shipped.
+### Single operations
 
-### What the comparison shows
+| curve | implementation | keygen (µs) | sign (µs) | verify (µs) | sign ÷ libsecp256k1 | verify ÷ libsecp256k1 | decode pk (µs) |
+|---|---|--:|--:|--:|--:|--:|--:|
+| secp256k1 | `libsecp256k1` (C) | 8.0 | 8.6 | 16.5 | 1.00× | 1.00× | 2.45 |
+| secp256k1 (k256) | RustCrypto `k256` (Rust) | 25.4 | 25.7 | 28.8 | 2.98× | 1.74× | 3.33 |
+| **secp384k1 (C)** | `callebtc/secp384k1` (C) | 17.6 | 18.3 | 40.2 | 2.12× | 2.44× | 5.49 |
+| secp384k1 (Rust) | `finneycurves` (Rust) | 38.7 | 39.3 | 78.0 | 4.56× | 4.73× | 5.47 |
+| **finney384** | `finneycurves` (Rust) | 38.8 | 39.1 | 78.1 | 4.54× | 4.74× | 5.36 |
+| **bk383** | `rbitcoin-org/libbkcurves` (C) | 18.1 | 21.1 | 33.9 | 2.44× | 2.05× | 4.28 |
+| **decaf448** | `erskingardner/bitcoin-decaf-rs` (Rust) | 49.7 | 51.3 | 79.2 | 5.95× | 4.80× | 7.10 |
+| ed448 | RustCrypto `ed448-goldilocks` (Rust) | 265.2 | 276.7 | 715.2 | 32.08× | 43.37× | 95.69 |
+| **secp512k1 (C)** | `callebtc/libsecp512k1` (C) | 31.2 | 31.9 | 72.4 | 3.70× | 4.39× | 8.08 |
+| secp512k1 (Rust) | `finneycurves` (Rust) | 70.8 | 69.1 | 134.1 | 8.01× | 8.13× | 10.74 |
+| **finney512** | `finneycurves` (Rust) | 68.1 | 69.0 | 135.1 | 8.01× | 8.19× | 10.65 |
+| **bk511** | `rbitcoin-org/libbkcurves` (C) | 34.6 | 37.9 | 57.6 | 4.39× | 3.49× | 6.99 |
+| **p521-schnorr** | `erskingardner/p521-schnorr` (C) | 63.4 | 66.9 | 251.2 | 7.75× | 15.24× | 6.46 |
+| p521 | RustCrypto `p521` ECDSA (Rust) | 247.6 | 261.5 | 270.2 | 30.32× | 16.39× | 10.05 |
 
-- **The three curves of each size perform the same.** secp384k1, Finney-384 and bk383 differ in `c`, `b`, `G`, the hash and the key encoding. None of those changes the cost of arithmetic, so on equal arithmetic they sign and verify at the same speed. The same holds for the 512-bit class. Choosing between them is a question of rules and encodings, not of speed.
-- **What they disagree on:**
-  - how to choose `b`: smallest, as Calle and bk do, or Bitcoin's 7, as Finney does;
-  - how to choose `G`: hashed (Calle) or smallest `x` (Finney, bk);
-  - x-only keys (Calle, Finney) versus a full point with a parity bit (bk);
-  - SHA-384/512 tagged hashes (Calle, Finney) versus SHA-256 only (bk).
-- **The selection rules overlap.** Run at 512 bits instead of 511, the bk rule gives exactly secp512k1's `p` and `b`, with `G = (1, 2)` instead of Calle's hashed generator ([`verification/bk_selection.out.txt`](verification/bk_selection.out.txt)).
-- **The step from 384 to 512 bits doubles the cost.** On equal arithmetic, signing and verifying are about twice as slow, for about 64 more bits of rho security.
-- **No curve has a known attack better than generic rho.** The risks differ in kind: the `D = −3` structure shared by every `j = 0` curve, how many choices went into each selection rule, new encodings and hashes, P-521's nonce-bias history and unexplained generator (its seed was traced to a 1997 `lrand48` run in 2026), and how little review the 2026 proposals have had. Section 4.1 of the comparison goes through them curve by curve.
-- **Decaf448 sits between the two sizes on security, and close to the 384-bit curves on speed.** It has no endomorphism, yet it signs as fast as the 384-bit curves, verifies 1.28× slower than them (0.74× the 512-bit curves), and batch-verifies as fast. Its golden-ratio field squares cheaply and its complete Edwards formulas are cheap. It avoids the `D = −3` structure that every `j = 0` curve shares, and it meets every SafeCurves criterion. Keys and signatures are 8 and 16 bytes larger than at 384 bits.
+### Batch verification (µs per signature)
 
-## The implementation
+| curve | single verify | batch 4 | batch 16 | batch 64 | batch 256 | batch 256 ÷ single |
+|---|--:|--:|--:|--:|--:|--:|
+| secp384k1 (Rust) | 78.0 | 69.0 | 66.4 | 66.7 | 67.0 | 0.86× |
+| finney384 | 78.1 | 67.9 | 66.3 | 66.9 | 67.4 | 0.86× |
+| **decaf448** | 79.2 | 106.1 | 70.8 | 53.0 | **44.2** | **0.56×** |
+| secp512k1 (Rust) | 134.1 | 119.7 | 116.6 | 117.2 | 116.2 | 0.87× |
+| finney512 | 135.1 | 116.9 | 115.7 | 114.8 | 115.8 | 0.86× |
+| **p521-schnorr** | 251.2 | 248.4 | 137.6 | 87.5 | **64.6** | **0.26×** |
 
-`finneycurves` is the crate in this repository. The crate name predates the rename of the repository. It is a `#![no_std]`, `#![forbid(unsafe_code)]`, allocation-free Rust implementation of:
+---
 
-- **secp384k1** and **secp512k1** (default features): BIP-340-style Schnorr, Taproot tweaking, ECDH, BIP-324 ElligatorSwift and BIP-327 MuSig2. Cross-checked bit for bit against Calle's C libraries.
-- **Finney-384** and **Finney-512** (`--features finney`): the same protocol stack, cross-checked against roasbeef's Go.
-- **bk383** and **bk511** (`--features bk`): curve arithmetic and `bip-bk-schnorr`, checked against all 32 of the spec's test vectors.
+## Repository layout
 
-There are three interchangeable field backends, with fiat-crypto-synthesized special-form and Montgomery arithmetic (bk's special-form field adds hand-written limb helpers). Every constant is verified independently, and the constant-time behaviour is checked with Valgrind and dudect.
+```text
+.
+├── Cargo.toml                 # Workspace root (default-members = ["crates/harness"])
+├── extern/
+│   └── PINS                   # Pinned commit SHAs for C upstreams (fetched by scripts/fetch-extern.sh)
+├── crates/
+│   ├── harness/               # Comparison harness (`curve-compare`): Scheme trait, report bin, Criterion bench
+│   ├── bkcurves-sys/          # C FFI bindings to rbitcoin-org/libbkcurves (bk383, bk511)
+│   ├── calle-sys/             # C FFI bindings to callebtc/secp384k1 & callebtc/libsecp512k1
+│   ├── p521-schnorr-sys/      # C FFI bindings to erskingardner/p521-schnorr
+│   └── finneycurves/          # Pure-Rust #![no_std] implementation of secp384k1, secp512k1, Finney-384, Finney-512
+├── results/                   # Machine-tagged benchmark snapshots
+├── docs/                      # Detailed curve comparison, security analysis, and protocol specs
+├── vectors/                   # Cross-implementation test vectors
+└── verification/              # Primality certificates, Lean proofs, and parameter scripts
+```
 
-> **Experimental cryptography.** None of these curves is standardized for Bitcoin. Neither they nor this implementation has had third-party review. Do not use it with real funds or production keys. Untrusted points must go through the crate's validating decoders: `j = 0` curves have twists with small subgroups. The full list of warnings and how to use the crate safely are in [`docs/IMPLEMENTATION.md`](docs/IMPLEMENTATION.md).
+### Pinned upstreams
 
-Documentation:
+C upstreams are pinned in [`extern/PINS`](extern/PINS) and fetched into gitignored `extern/<name>/` directories via [`scripts/fetch-extern.sh`](scripts/fetch-extern.sh) (this repository uses SHA-256 Git objects, so Git cannot attach SHA-1 submodules directly). Rust upstreams are pinned in [`crates/harness/Cargo.toml`](crates/harness/Cargo.toml) and [`Cargo.lock`](Cargo.lock).
 
-- [`docs/CURVE_COMPARISON.md`](docs/CURVE_COMPARISON.md): the comparison. Parameters, rationale, security, sizes and benchmarks, with methodology and caveats.
-- [`docs/IMPLEMENTATION.md`](docs/IMPLEMENTATION.md): the crate. Scope, warnings, architecture, field backends, benchmarks per backend, the commands to verify it, and a map of the repository.
-- [`docs/SAFECURVES_AND_ECOSYSTEM.md`](docs/SAFECURVES_AND_ECOSYSTEM.md): the SafeCurves scorecard and the ecosystem positions.
-- [`docs/DECAF448_SCHNORR.md`](docs/DECAF448_SCHNORR.md) and [`docs/DECAF448_SCOPING.md`](docs/DECAF448_SCOPING.md): the BIP-340-style Schnorr strawman over Decaf448 measured here, and what a production library for it would take.
-- [`docs/DECISIONS.md`](docs/DECISIONS.md), [`docs/PROTOCOL_SPECS.md`](docs/PROTOCOL_SPECS.md), [`docs/PARAMETERS.md`](docs/PARAMETERS.md), [`docs/PROVENANCE.md`](docs/PROVENANCE.md), [`docs/CONSTANT_TIME.md`](docs/CONSTANT_TIME.md), [`docs/BENCHMARKS.md`](docs/BENCHMARKS.md), [`docs/REFERENCES.md`](docs/REFERENCES.md).
-- [`verification/`](verification/README.md): certificates, Lean proofs, and the independent parameter scripts ([`compare_curves.py`](verification/compare_curves.py), [`bk_selection.py`](verification/bk_selection.py)).
+| Upstream | Pinned commit |
+|---|---|
+| `callebtc/secp384k1` | `5ec157929d09` |
+| `callebtc/libsecp512k1` | `640118faa3d8` |
+| `rbitcoin-org/libbkcurves` | `f32d7f9060f5` |
+| `erskingardner/bitcoin-decaf-rs` | `a70676330fb8` |
+| `erskingardner/p521-schnorr` | `71ab69b14483` |
 
-To reproduce the comparison:
+---
+
+## Running the harness
+
+Prerequisites: Rust toolchain (see [`rust-toolchain.toml`](rust-toolchain.toml)), C compiler, `cmake`, and OpenSSL `libcrypto` (for `p521-schnorr`).
 
 ```sh
-cd compare
-cargo run --release --bin report                                        # default build
-RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo run --release --bin report   # equal arithmetic
-python3 -I ../verification/compare_curves.py                            # parameters and security metrics
+# 1. Fetch pinned C upstream repositories into extern/
+./scripts/fetch-extern.sh
+
+# 2. Run self-tests and Calle C <-> Rust interop tests
+cargo test --release
+
+# 3. Generate Markdown benchmark tables
+cargo run --release --bin report
+
+# 4. Run Criterion benchmarks (with confidence intervals)
+cargo bench
+
+# 5. Run the local finneycurves crate integration & vector test suite
+cargo test -p finneycurves --features finney --release --test suite
 ```
+
+Individual backends can be toggled via Cargo features on `curve-compare` (`baselines`, `bk`, `calle-c`, `decaf`, `finney`, `p521-schnorr` — all enabled by default). For example, to benchmark without CMake/OpenSSL dependencies:
+
+```sh
+cargo run --release --no-default-features --features "baselines,bk,decaf,finney" --bin report
+```
+
+To run the local `finneycurves` rows on a different field backend (`solinas`, `fiat`, or `bigint`):
+
+```sh
+RUSTFLAGS='--cfg finneycurves_backend="bigint"' cargo run --release --bin report
+```
+
+---
+
+## Documentation
+
+- [`docs/CURVE_COMPARISON.md`](docs/CURVE_COMPARISON.md): detailed parameter, rationale, security, and size comparison.
+- [`docs/IMPLEMENTATION.md`](docs/IMPLEMENTATION.md): architecture and verification details for the local `finneycurves` crate.
+- [`docs/SAFECURVES_AND_ECOSYSTEM.md`](docs/SAFECURVES_AND_ECOSYSTEM.md): SafeCurves scorecard and ecosystem positions.
+- [`verification/README.md`](verification/README.md): primality certificates, Lean proofs, and independent parameter scripts.
+
+> **Experimental cryptography.** None of these curves is standardized for Bitcoin. Do not use any of these implementations with real funds or production keys.
 
 ## License
 

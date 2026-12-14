@@ -5,4 +5,5 @@
 .DS_Store
 /ctgrind/target
 /compare/target
+/extern/*/
 __pycache__/

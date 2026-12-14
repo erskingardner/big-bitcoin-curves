@@ -1,0 +1,11 @@
+[package]
+name = "p521-schnorr-sys"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "FFI bindings to erskingardner/p521-schnorr (P-521 BIP340-style Schnorr)"
+publish = false
+
+[build-dependencies]
+cmake = "0.1"
+pkg-config = "0.3"

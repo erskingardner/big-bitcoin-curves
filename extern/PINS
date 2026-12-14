@@ -1,0 +1,15 @@
+# Pinned upstream C repositories fetched by scripts/fetch-extern.sh.
+# Git submodules cannot be used directly because this repository uses SHA-256
+# object format while upstream GitHub repositories use SHA-1.
+
+LIBBKCURVES_URL=https://github.com/rbitcoin-org/libbkcurves.git
+LIBBKCURVES_REV=f32d7f9060f58e23e572ff1559c9e828f8a3c192
+
+SECP384K1_URL=https://github.com/callebtc/secp384k1.git
+SECP384K1_REV=5ec157929d09afa74906572a656eaaa05d9553a0
+
+LIBSECP512K1_URL=https://github.com/callebtc/libsecp512k1.git
+LIBSECP512K1_REV=640118faa3d8931f16cd09d5de92882bbd5c8466
+
+P521_SCHNORR_URL=https://github.com/erskingardner/p521-schnorr.git
+P521_SCHNORR_REV=71ab69b1448365153469bbb1790ebcfac4a953cb

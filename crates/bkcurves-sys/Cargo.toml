@@ -1,0 +1,10 @@
+[package]
+name = "bkcurves-sys"
+version = "0.1.0"
+edition = "2024"
+license = "Apache-2.0 OR MIT"
+description = "FFI bindings to rbitcoin-org/libbkcurves (bk383 and bk511)"
+publish = false
+
+[build-dependencies]
+cc = "1.2"
