@@ -23,7 +23,7 @@ bkcurves-sys = { path = "../bkcurves-sys", optional = true }
 calle-sys = { path = "../calle-sys", optional = true }
 p521-schnorr-sys = { path = "../p521-schnorr-sys", optional = true }
 shrincs-sys = { path = "../shrincs-sys", optional = true }
-bitcoin-decaf = { git = "https://github.com/erskingardner/bitcoin-decaf-rs", rev = "a70676330fb80649299ec5ae2cfb462fe84fe881", default-features = false, features = ["alloc"], optional = true }
+bitcoin-decaf = { git = "https://github.com/erskingardner/bitcoin-decaf-rs", rev = "bbca7f9b71190482d7e9adeda416735df095fcdd", default-features = false, features = ["alloc"], optional = true }
 ed448-goldilocks = { version = "=0.14.0-pre.15", default-features = false, features = ["signing"], optional = true }
 k256 = { version = "0.14.0", default-features = false, features = ["schnorr"], optional = true }
 aws-lc-rs = { version = "1", optional = true }

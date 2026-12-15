@@ -51,7 +51,7 @@
     -webkit-font-smoothing: antialiased;
   }
   .wrap {
-    max-width: 1080px;
+    max-width: 1160px;
     margin: 0 auto;
     padding: 36px 20px 56px;
   }
@@ -259,6 +259,7 @@
           <th class="num sortable" data-k="sign">Sign</th>
           <th class="num sortable" data-k="verify">Verify</th>
           <th class="num sortable" data-k="ratio">&divide; 256k1</th>
+          <th class="num sortable" data-k="perbyte">Verify / sig B</th>
           <th class="num sortable" data-k="batch">Batch 256/sig</th>
         </tr>
       </thead>
@@ -266,6 +267,7 @@
     </table>
   </div>
   <div class="meta-note" style="margin-top: 8px;">
+    <strong>Verify / sig B:</strong> nanoseconds per signature byte (and ratio vs. <code>libsecp256k1</code>) &mdash; worst-case Tapscript block-validation CPU density. For all Schnorr curves (<code>sig = 2&times;pk</code>), the relative ratio is identical per sig byte, per <code>pk+sig</code> byte, or per key-path WU; SHRINCS differs due to its 32 B pubkey.<br>
     <strong>Batch 256/sig:</strong> all Schnorr curves support batch verification in principle; <code>&mdash;</code> on <code>libsecp256k1</code>, <code>libbkcurves</code>, and <code>callebtc</code> means their C library does not expose a public batch-verify API. ECDSA and SHRINCS cannot be algebraically batch-verified.
   </div>
 
@@ -342,13 +344,13 @@
     </div>
     <div>
       <div class="stat-k">Performance</div>
-      <div class="stat-v">51.5 &micro;s sign &middot; 87.2 &micro;s verify</div>
+      <div class="stat-v">50.7 &micro;s sign &middot; 78.2 &micro;s verify</div>
       <div class="stat-d">No GLV, yet pure Rust matches Rust 384-bit speed.</div>
     </div>
     <div>
       <div class="stat-k">Batch &amp; Protocols</div>
-      <div class="stat-v"><span class="hi">44.1 &micro;s/sig</span> (batch 256)</div>
-      <div class="stat-d">Fastest batch verify; MuSig2 &amp; FROST in <code>bitcoin-decaf-rs</code>.</div>
+      <div class="stat-v"><span class="hi">43.3 &micro;s/sig</span> (batch 256)</div>
+      <div class="stat-d">MuSig2 &amp; FROST in <code>bitcoin-decaf-rs</code>.</div>
     </div>
   </div>
 
@@ -376,17 +378,17 @@
         </tr>
         <tr>
           <td class="name">Keygen / Sign</td>
-          <td><strong>29.7 &micro;s</strong> / <strong>31.3 &micro;s</strong></td>
-          <td>78.6 &micro;s / 85.3 &micro;s</td>
+          <td><strong>29.8 &micro;s</strong> / <strong>31.5 &micro;s</strong></td>
+          <td>78.7 &micro;s / 85.4 &micro;s</td>
         </tr>
         <tr>
           <td class="name">Single verify</td>
-          <td><strong>86.1 &micro;s</strong> (5.29&times; <code>libsecp256k1</code>)</td>
-          <td>168.7 &micro;s (<code>s2n-bignum</code> asm)</td>
+          <td><strong>86.1 &micro;s</strong> (5.25&times; <code>libsecp256k1</code>)</td>
+          <td>169.7 &micro;s (<code>s2n-bignum</code> asm)</td>
         </tr>
         <tr>
           <td class="name">Batch verify (256)</td>
-          <td><span class="hi">41.6 &micro;s/sig</span> (0.48&times; single)</td>
+          <td><span class="hi">41.7 &micro;s/sig</span> (0.48&times; single)</td>
           <td class="muted">Not supported (ECDSA is non-linear)</td>
         </tr>
         <tr>
@@ -427,13 +429,13 @@
         </tr>
         <tr>
           <td class="name">Keygen / Sign</td>
-          <td>73.3 ms / <strong>32.5 ms</strong></td>
-          <td>71.7 ms / 323.6 ms</td>
+          <td>70.3 ms / <strong>31.9 ms</strong></td>
+          <td>70.2 ms / 310.0 ms</td>
         </tr>
         <tr>
           <td class="name">Verify</td>
-          <td><strong>77.2 &micro;s</strong> (4.62&times; <code>libsecp256k1</code>)</td>
-          <td>321.7 &micro;s (19.25&times; <code>libsecp256k1</code>)</td>
+          <td><strong>75.3 &micro;s</strong> (4.59&times; <code>libsecp256k1</code>)</td>
+          <td>316.9 &micro;s (19.32&times; <code>libsecp256k1</code>)</td>
         </tr>
       </tbody>
     </table>
@@ -451,22 +453,22 @@
 
 <script>
 const ROWS = [
-  { id: "secp256k1", impl: "libsecp256k1 (C)", t: "base", def: true, pk: 32, sig: 64, sign: 8.7, ver: 16.7, batch: null },
-  { id: "secp256k1 (k256)", impl: "RustCrypto k256", t: "base", def: false, pk: 32, sig: 64, sign: 26.5, ver: 28.5, batch: null },
-  { id: "secp384k1 (C)", impl: "callebtc (C)", t: "k", def: false, pk: 48, sig: 96, sign: 18.2, ver: 40.5, batch: null },
-  { id: "secp384k1 (Rust)", impl: "finneycurves (Rust)", t: "k", def: false, pk: 48, sig: 96, sign: 39.8, ver: 79.0, batch: 69.1 },
-  { id: "finney384", impl: "finneycurves (Rust)", t: "k", def: false, pk: 48, sig: 96, sign: 39.9, ver: 79.4, batch: 68.3 },
-  { id: "bk383", impl: "libbkcurves (C)", t: "k", def: true, pk: 48, sig: 96, sign: 21.8, ver: 36.0, batch: null },
-  { id: "decaf448", impl: "bitcoin-decaf (Rust)", t: "ed", def: true, pk: 56, sig: 112, sign: 51.5, ver: 87.2, batch: 44.1 },
-  { id: "ed448", impl: "ed448-goldilocks", t: "ed", def: false, pk: 57, sig: 114, sign: 286.3, ver: 773.8, batch: null },
-  { id: "secp512k1 (C)", impl: "callebtc (C)", t: "k", def: false, pk: 64, sig: 128, sign: 33.0, ver: 74.8, batch: null },
-  { id: "secp512k1 (Rust)", impl: "finneycurves (Rust)", t: "k", def: false, pk: 64, sig: 128, sign: 70.0, ver: 135.2, batch: 117.6 },
-  { id: "finney512", impl: "finneycurves (Rust)", t: "k", def: false, pk: 64, sig: 128, sign: 70.8, ver: 140.1, batch: 127.2 },
-  { id: "bk511", impl: "libbkcurves (C)", t: "k", def: true, pk: 64, sig: 128, sign: 38.7, ver: 59.9, batch: null },
-  { id: "p521-schnorr", impl: "p521-schnorr (C)", t: "nist", def: true, pk: 66, sig: 132, sign: 31.3, ver: 86.1, batch: 41.6 },
-  { id: "p521 (ECDSA)", impl: "AWS-LC (C + asm)", t: "nist", def: true, pk: 67, sig: 132, sign: 85.3, ver: 168.7, batch: null },
-  { id: "shrincs (stateful q=0)", impl: "shrincs-cpp (C++)", t: "pq", def: true, pk: 32, sig: 324, sign: 32545.4, ver: 77.2, batch: null },
-  { id: "shrincs (stateless)", impl: "shrincs-cpp (C++)", t: "pq", def: true, pk: 32, sig: 3680, sign: 323579.1, ver: 321.7, batch: null }
+  { id: "secp256k1", impl: "libsecp256k1 (C)", t: "base", def: true, pk: 32, sig: 64, sign: 8.6, ver: 16.4, batch: null },
+  { id: "secp256k1 (k256)", impl: "RustCrypto k256", t: "base", def: false, pk: 32, sig: 64, sign: 25.3, ver: 28.2, batch: null },
+  { id: "secp384k1 (C)", impl: "callebtc (C)", t: "k", def: false, pk: 48, sig: 96, sign: 17.9, ver: 40.0, batch: null },
+  { id: "secp384k1 (Rust)", impl: "finneycurves (Rust)", t: "k", def: false, pk: 48, sig: 96, sign: 38.9, ver: 77.0, batch: 67.9 },
+  { id: "finney384", impl: "finneycurves (Rust)", t: "k", def: false, pk: 48, sig: 96, sign: 38.9, ver: 77.2, batch: 65.6 },
+  { id: "bk383", impl: "libbkcurves (C)", t: "k", def: true, pk: 48, sig: 96, sign: 20.8, ver: 33.2, batch: null },
+  { id: "decaf448", impl: "bitcoin-decaf (Rust)", t: "ed", def: true, pk: 56, sig: 112, sign: 50.7, ver: 78.2, batch: 43.3 },
+  { id: "ed448", impl: "ed448-goldilocks", t: "ed", def: false, pk: 57, sig: 114, sign: 281.4, ver: 706.9, batch: null },
+  { id: "secp512k1 (C)", impl: "callebtc (C)", t: "k", def: false, pk: 64, sig: 128, sign: 31.6, ver: 71.6, batch: null },
+  { id: "secp512k1 (Rust)", impl: "finneycurves (Rust)", t: "k", def: false, pk: 64, sig: 128, sign: 68.9, ver: 133.0, batch: 114.3 },
+  { id: "finney512", impl: "finneycurves (Rust)", t: "k", def: false, pk: 64, sig: 128, sign: 68.8, ver: 134.8, batch: 114.2 },
+  { id: "bk511", impl: "libbkcurves (C)", t: "k", def: true, pk: 64, sig: 128, sign: 37.4, ver: 57.9, batch: null },
+  { id: "p521-schnorr", impl: "p521-schnorr (C)", t: "nist", def: true, pk: 66, sig: 132, sign: 31.5, ver: 86.1, batch: 41.7 },
+  { id: "p521 (ECDSA)", impl: "AWS-LC (C + asm)", t: "nist", def: true, pk: 67, sig: 132, sign: 85.4, ver: 169.7, batch: null },
+  { id: "shrincs (stateful q=0)", impl: "shrincs-cpp (C++)", t: "pq", def: true, pk: 32, sig: 324, sign: 31912.7, ver: 75.3, batch: null },
+  { id: "shrincs (stateless)", impl: "shrincs-cpp (C++)", t: "pq", def: true, pk: 32, sig: 3680, sign: 310010.5, ver: 316.9, batch: null }
 ];
 
 const BADGE = {
@@ -488,9 +490,12 @@ function val(r, k) {
   if (k === "total") return r.pk + r.sig;
   if (k === "sign") return r.sign;
   if (k === "verify" || k === "ratio") return r.ver;
+  if (k === "perbyte") return (r.ver * 1000) / r.sig;
   if (k === "batch") return r.batch ?? 1e9;
   return 0;
 }
+
+const BASE_NSB = (16.4 * 1000) / 64;
 
 function render() {
   let list = ROWS.filter(r => filter === "all" ? true : r.def);
@@ -505,7 +510,13 @@ function render() {
     const [lbl, bcls, fcls] = BADGE[r.t];
     const total = r.pk + r.sig;
     const pct = Math.min(100, Math.max(8, (Math.log2(total / 64) / Math.log2(3712 / 64)) * 100));
-    const ratio = (r.ver / 16.7).toFixed(2) + "\u00d7";
+    const ratio = (r.ver / 16.4).toFixed(2) + "\u00d7";
+    const nsb = (r.ver * 1000) / r.sig;
+    const nsbRatio = nsb / BASE_NSB;
+    const nsbFmt = Math.round(nsb).toLocaleString() + " ns";
+    const nsbCell = nsbRatio < 0.995
+      ? `<span class="hi">${nsbFmt}</span> <span class="hi" style="font-weight:400;opacity:.85">(${nsbRatio.toFixed(2)}\u00d7)</span>`
+      : `${nsbFmt} <span class="muted">(${nsbRatio.toFixed(2)}\u00d7)</span>`;
     const bCell = r.batch != null ? `<span class="hi">${fmt(r.batch)}</span>` : `<span class="muted">\u2014</span>`;
     return `<tr>
       <td class="name">${r.id}<span class="impl">${r.impl}</span></td>
@@ -516,6 +527,7 @@ function render() {
       <td class="num">${fmt(r.sign)}</td>
       <td class="num"><strong>${fmt(r.ver)}</strong></td>
       <td class="num muted">${ratio}</td>
+      <td class="num">${nsbCell}</td>
       <td class="num">${bCell}</td>
     </tr>`;
   }).join("");

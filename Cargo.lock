@@ -82,7 +82,7 @@ checksum = "5e764a1d40d510daf35e07be9eb06e75770908c27d411ee6c92109c9840eaaf7"
 [[package]]
 name = "bitcoin-decaf"
 version = "0.1.0"
-source = "git+https://github.com/erskingardner/bitcoin-decaf-rs?rev=a70676330fb80649299ec5ae2cfb462fe84fe881#a70676330fb80649299ec5ae2cfb462fe84fe881"
+source = "git+https://github.com/erskingardner/bitcoin-decaf-rs?rev=bbca7f9b71190482d7e9adeda416735df095fcdd#bbca7f9b71190482d7e9adeda416735df095fcdd"
 dependencies = [
  "crypto-bigint",
  "fiat-crypto",
